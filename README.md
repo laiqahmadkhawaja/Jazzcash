@@ -3,10 +3,15 @@
 Turn any PHP/MySQL web application into a **fully offline Android APK** with embedded **PHP 8.3 + SQLite3** and **automatic GitHub Releases OTA updates**.
 
 ## For AI Agents
-Read [`TEMPLATE_AGENT_GUIDE.md`](./TEMPLATE_AGENT_GUIDE.md) before making any changes. It contains the full migration checklist, MySQL-to-SQLite3 conversion rules, Android/Gradle customization steps, and NDK/build pitfalls to avoid.
+Read [`TEMPLATE_AGENT_GUIDE.md`](./TEMPLATE_AGENT_GUIDE.md) before making any changes. It contains the full migration checklist, MySQL-to-SQLite3 conversion rules, Android/Gradle customization steps, offline Urdu/RTL setup, and NDK/build pitfalls to avoid.
 
 ## Included Components
 - `android/` — Android WebView + embedded PHP server wrapper (`MainActivity.java`)
 - `.github/workflows/build.yml` — Automated NDK PHP 8.3 + SQLite3 cross-compilation, APK build, and rolling OTA release
 - `config/sqlite_mysqli.php` — Lightweight `mysqli`-compatible wrapper over `PDO('sqlite:...')`
+- `assets/vendor/fonts/` — Offline bundled **Gulzar** (Urdu Nastaliq) + **Inter** fonts (`fonts.css` + `.woff2`)
+- `assets/css/rtl.css` — Urdu RTL typography, Nastaliq line-height fixes, and LTR numeric/date input rules
 - `TEMPLATE_AGENT_GUIDE.md` — Complete agent setup & migration playbook
+
+## Urdu / RTL Support (Quick Summary)
+If your app supports Urdu, include `assets/vendor/fonts/fonts.css` and `assets/css/rtl.css`, set `<body dir="rtl">` in Urdu mode, and keep numeric/amount/phone/date inputs LTR (`rtl.css` handles this automatically). See Section 5 of [`TEMPLATE_AGENT_GUIDE.md`](./TEMPLATE_AGENT_GUIDE.md) for full details.
