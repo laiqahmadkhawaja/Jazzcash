@@ -1090,6 +1090,10 @@
                     <label>Windows Printer Share Name</label>
                     <input id="st-local-printer" class="input" placeholder="e.g. POS58" value="${esc(s.local_printer_share || '')}">
                 </div>
+                <div class="field">
+                    <label>PC IP / Server URL (Optional, for Android App)</label>
+                    <input id="st-local-print-url" class="input" placeholder="e.g. 192.168.1.10" value="${esc(s.local_print_url || '')}">
+                </div>
                 <div class="bank-btn-grid-2" style="margin-top:0">
                     <button class="btn btn-primary" id="btn-save-local-printer">Save Share Name</button>
                     <button class="btn btn-outline" id="btn-test-local-print">Test PC Print</button>
@@ -1200,15 +1204,17 @@
 
         document.getElementById('btn-save-local-printer').onclick = async () => {
             const share = document.getElementById('st-local-printer').value.trim();
-            await api('update_settings', { method: 'POST', body: { local_printer_share: share } });
+            const pcUrl = document.getElementById('st-local-print-url').value.trim();
+            await api('update_settings', { method: 'POST', body: { local_printer_share: share, local_print_url: pcUrl } });
             toast(share ? 'PC printer saved: ' + share : 'PC printer cleared');
             renderMore();
         };
 
         document.getElementById('btn-test-local-print').onclick = async () => {
             const share = document.getElementById('st-local-printer').value.trim();
+            const pcUrl = document.getElementById('st-local-print-url').value.trim();
             if (!share) return toast('Enter Windows Printer Share Name first (e.g. POS58)');
-            await api('update_settings', { method: 'POST', body: { local_printer_share: share } });
+            await api('update_settings', { method: 'POST', body: { local_printer_share: share, local_print_url: pcUrl } });
             const testBill = {
                 bill_number: state.settings.next_bill_number || 1,
                 created_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
@@ -1348,12 +1354,29 @@
         openPrintModal('Bank Receipt', receiptHtml, () => EscPosBuilder.buildBankReceipt(rec, s));
     }
 
+    function resolveLocalPrintEndpoint() {
+        let raw = (state.settings.local_print_url || '').trim();
+        if (!raw) return 'api.php?action=print_local';
+        if (!/^https?:\/\//i.test(raw)) raw = 'http://' + raw;
+        raw = raw.replace(/\/+$/, '');
+        if (/api\.php$/i.test(raw)) return raw + '?action=print_local';
+        if (/\/RaseedKhata$/i.test(raw)) return raw + '/api.php?action=print_local';
+        return raw + '/RaseedKhata/api.php?action=print_local';
+    }
+
     async function sendToLocalPrinter(escPosB64) {
         try {
-            const res = await api('print_local', {
+            const endpoint = resolveLocalPrintEndpoint();
+            const r = await fetch(endpoint, {
                 method: 'POST',
-                body: { escpos_base64: escPosB64 },
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    escpos_base64: escPosB64,
+                    local_printer_share: state.settings.local_printer_share || '',
+                }),
             });
+            const res = await r.json();
+            if (!r.ok || res.ok === false) throw new Error(res.error || 'PC Print failed');
             toast('Printed on PC (' + (res.printer || state.settings.local_printer_share) + ')');
             return true;
         } catch (err) {
