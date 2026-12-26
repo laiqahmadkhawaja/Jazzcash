@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.kiryana.pos'
+    namespace 'com.raseedkhata.pos'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.kiryana.pos"
+        applicationId "com.raseedkhata.pos"
         minSdk 24
         targetSdk 34
         versionCode 1

@@ -1,13 +1,19 @@
-package com.kiryana.pos;
+package com.raseedkhata.pos;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothSocket;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -16,6 +22,7 @@ import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.CookieManager;
@@ -43,6 +50,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
@@ -61,16 +69,19 @@ import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final int PORT = 18080;
-    private static final int REQ_CAMERA = 1001;
+    private static final int PORT = 18082;
+    private static final int REQ_PERMISSIONS = 1001;
+    private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final String BASE_URL = "http://127.0.0.1:" + PORT + "/";
-    private static final String OTA_VERSION_URL = "https://github.com/laiqahmadkhawaja/Kiryana/releases/download/latest/version.json";
-    private static final String OTA_ZIP_URL = "https://github.com/laiqahmadkhawaja/Kiryana/releases/download/latest/www-update.zip";
+    private static final String OTA_VERSION_URL = "https://github.com/laiqahmadkhawaja/Jazzcash/releases/download/latest/version.json";
+    private static final String OTA_ZIP_URL = "https://github.com/laiqahmadkhawaja/Jazzcash/releases/download/latest/www-update.zip";
 
     private WebView webView;
     private LinearLayout loadingLayout;
@@ -136,7 +147,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                     if (needsCamera && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                         pendingWebPermissionRequest = request;
-                        ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+                        ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.CAMERA}, REQ_PERMISSIONS);
                     } else {
                         request.grant(request.getResources());
                     }
@@ -152,17 +163,17 @@ public class MainActivity extends AppCompatActivity {
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
-                fileChooserLauncher.launch(Intent.createChooser(intent, "بیک اپ فائل منتخب کریں"));
+                fileChooserLauncher.launch(Intent.createChooser(intent, "Select File"));
                 return true;
             }
         });
 
-        webView.addJavascriptInterface(new AndroidBridge(), "KiryanaAndroid");
+        webView.addJavascriptInterface(new AndroidBridge(), "RaseedAndroid");
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
             String filename = URLUtil.guessFileName(url, contentDisposition, mimetype);
-            if (!filename.endsWith(".db") && url.contains("backup.php")) {
-                filename = "kiryana_db_backup.db";
+            if (!filename.endsWith(".db") && url.contains("backup_db")) {
+                filename = "raseed_khata_backup.db";
             }
             String finalName = filename;
             String cookies = CookieManager.getInstance().getCookie(url);
@@ -172,20 +183,57 @@ public class MainActivity extends AppCompatActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Loading overlay
+        // Branded Raseed Khata Loading Overlay
         loadingLayout = new LinearLayout(this);
         loadingLayout.setOrientation(LinearLayout.VERTICAL);
         loadingLayout.setGravity(Gravity.CENTER);
-        loadingLayout.setBackgroundColor(0xFFF8FAFC);
+        loadingLayout.setBackgroundColor(0xFF0E3325);
+        loadingLayout.setPadding(48, 48, 48, 48);
 
-        ProgressBar pb = new ProgressBar(this);
-        loadingLayout.addView(pb);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(0xFF134632);
+        badgeBg.setCornerRadius(44f);
+        badgeBg.setStroke(3, 0xFFF5B82E);
+
+        TextView badgeIcon = new TextView(this);
+        badgeIcon.setText("RK");
+        badgeIcon.setTextColor(0xFFF5B82E);
+        badgeIcon.setTextSize(28f);
+        badgeIcon.setTypeface(Typeface.DEFAULT_BOLD);
+        badgeIcon.setGravity(Gravity.CENTER);
+        badgeIcon.setBackground(badgeBg);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(160, 160);
+        badgeLp.bottomMargin = 28;
+        loadingLayout.addView(badgeIcon, badgeLp);
+
+        TextView titleView = new TextView(this);
+        titleView.setText("Raseed Khata");
+        titleView.setTextColor(0xFFFFFFFF);
+        titleView.setTextSize(26f);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setGravity(Gravity.CENTER);
+        loadingLayout.addView(titleView);
+
+        TextView subView = new TextView(this);
+        subView.setText("POS · Wallets · Udhaar · 58mm Print");
+        subView.setTextColor(0xB3FFFFFF);
+        subView.setTextSize(13f);
+        subView.setGravity(Gravity.CENTER);
+        subView.setPadding(0, 8, 0, 36);
+        loadingLayout.addView(subView);
+
+        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setIndeterminate(true);
+        pb.setIndeterminateTintList(ColorStateList.valueOf(0xFFF5B82E));
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(360, LinearLayout.LayoutParams.WRAP_CONTENT);
+        loadingLayout.addView(pb, pbLp);
 
         loadingText = new TextView(this);
-        loadingText.setText("Kiryana POS شروع ہو رہا ہے...\nStarting Offline Server...");
+        loadingText.setText("Starting Raseed Khata...");
+        loadingText.setTextColor(0xD9FFFFFF);
         loadingText.setGravity(Gravity.CENTER);
-        loadingText.setPadding(32, 24, 32, 0);
-        loadingText.setTextSize(16f);
+        loadingText.setPadding(16, 20, 16, 0);
+        loadingText.setTextSize(13.5f);
         loadingLayout.addView(loadingText);
 
         root.addView(loadingLayout, new FrameLayout.LayoutParams(
@@ -193,18 +241,25 @@ public class MainActivity extends AppCompatActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
-
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
-        }
-
+        requestRuntimePermissions();
         new Thread(this::bootOfflineServer).start();
+    }
+
+    private void requestRuntimePermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, new String[]{
+                        Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.BLUETOOTH_SCAN
+                }, REQ_PERMISSIONS);
+            }
+        }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_CAMERA && pendingWebPermissionRequest != null) {
+        if (requestCode == REQ_PERMISSIONS && pendingWebPermissionRequest != null) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 pendingWebPermissionRequest.grant(pendingWebPermissionRequest.getResources());
             } else {
@@ -246,6 +301,7 @@ public class MainActivity extends AppCompatActivity {
             String fullMsg = msg + exitInfo + "\n\n--- PHP Logs ---\n" + logs;
 
             loadingLayout.removeAllViews();
+            loadingLayout.setBackgroundColor(0xFFF8FAFC);
             loadingLayout.setVisibility(View.VISIBLE);
             webView.setVisibility(View.GONE);
 
@@ -295,7 +351,7 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
 
-            setStatus("نئی اپڈیٹ ڈاؤن لوڈ ہو رہی ہے...\nDownloading Update (" + remoteCommit.substring(0, Math.min(7, remoteCommit.length())) + ")...");
+            setStatus("Downloading Update (" + remoteCommit.substring(0, Math.min(7, remoteCommit.length())) + ")...");
 
             HttpURLConnection zipConn = (HttpURLConnection) new URL(OTA_ZIP_URL).openConnection();
             zipConn.setConnectTimeout(5000);
@@ -313,7 +369,7 @@ public class MainActivity extends AppCompatActivity {
                 while ((entry = zis.getNextEntry()) != null) {
                     File outFile = new File(wwwDir, entry.getName());
                     if (!outFile.getCanonicalPath().startsWith(canonicalDest)) {
-                        continue; // Skip unsafe paths
+                        continue;
                     }
                     if (entry.isDirectory()) {
                         outFile.mkdirs();
@@ -339,15 +395,71 @@ public class MainActivity extends AppCompatActivity {
 
     public class AndroidBridge {
         @JavascriptInterface
+        public String getPairedPrinters() {
+            JSONArray arr = new JSONArray();
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    return "[]";
+                }
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null) return "[]";
+                Set<BluetoothDevice> devices = adapter.getBondedDevices();
+                if (devices != null) {
+                    for (BluetoothDevice d : devices) {
+                        JSONObject o = new JSONObject();
+                        o.put("name", d.getName() != null ? d.getName() : "Bluetooth Printer");
+                        o.put("mac", d.getAddress());
+                        arr.put(o);
+                    }
+                }
+            } catch (Exception e) {
+                appendLog("BT list error: " + e.getMessage());
+            }
+            return arr.toString();
+        }
+
+        @JavascriptInterface
+        public boolean printEscPos(String macAddress, String base64Commands) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    return false;
+                }
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null || macAddress == null || macAddress.isEmpty()) return false;
+                BluetoothDevice device = adapter.getRemoteDevice(macAddress);
+                byte[] bytes = Base64.decode(base64Commands, Base64.DEFAULT);
+                try (BluetoothSocket socket = device.createRfcommSocketToServiceRecord(SPP_UUID)) {
+                    adapter.cancelDiscovery();
+                    socket.connect();
+                    OutputStream os = socket.getOutputStream();
+                    os.write(bytes);
+                    os.flush();
+                    Thread.sleep(350);
+                    return true;
+                }
+            } catch (Exception e) {
+                appendLog("BT print error: " + e.getMessage());
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void printWebView() {
+            runOnUiThread(() -> printCurrentPage());
+        }
+
+        @JavascriptInterface
         public void exportSqliteBackup() {
             new Thread(() -> {
-                File dbFile = new File(getFilesDir(), "kiryana.db");
+                File dbFile = new File(getFilesDir(), "raseed_khata.db");
                 if (!dbFile.exists()) {
-                    notifyBackupResult(false, "Database file not found at " + dbFile.getAbsolutePath());
+                    notifyBackupResult(false, "Database file not found");
                     return;
                 }
                 String ts = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(new java.util.Date());
-                String filename = "kiryana_db_backup_" + ts + ".db";
+                String filename = "raseed_khata_backup_" + ts + ".db";
                 try (InputStream in = new FileInputStream(dbFile)) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         ContentValues values = new ContentValues();
@@ -355,9 +467,7 @@ public class MainActivity extends AppCompatActivity {
                         values.put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
                         values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
                         Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                        if (uri == null) {
-                            throw new IOException("MediaStore returned null URI");
-                        }
+                        if (uri == null) throw new IOException("MediaStore returned null URI");
                         try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                             if (out == null) throw new IOException("Failed to open output stream");
                             copyStream(in, out);
@@ -369,7 +479,7 @@ public class MainActivity extends AppCompatActivity {
                             copyStream(in, out);
                         }
                     }
-                    notifyBackupResult(true, "بیک اپ محفوظ ہو گیا (Downloads/" + filename + ")");
+                    notifyBackupResult(true, "Backup saved to Downloads/" + filename);
                 } catch (Exception e) {
                     notifyBackupResult(false, "Backup error: " + e.getMessage());
                 }
@@ -378,31 +488,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void notifyBackupResult(boolean ok, String message) {
-        runOnUiThread(() -> {
-            Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
-            if (webView != null) {
-                String js = "if(window.onAndroidBackupResult){window.onAndroidBackupResult("
-                        + (ok ? "true" : "false") + "," + JSONObject.quote(message) + ");}";
-                webView.evaluateJavascript(js, null);
-            }
-        });
+        runOnUiThread(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show());
     }
 
     private void saveFileToDownloads(String fileUrl, String cookies, String filename, String mimetype) {
         try {
             HttpURLConnection conn = (HttpURLConnection) new URL(fileUrl).openConnection();
-            if (cookies != null && !cookies.isEmpty()) {
-                conn.setRequestProperty("Cookie", cookies);
-            }
+            if (cookies != null && !cookies.isEmpty()) conn.setRequestProperty("Cookie", cookies);
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(30000);
-            int code = conn.getResponseCode();
-            if (code != 200) {
+            if (conn.getResponseCode() != 200) {
                 conn.disconnect();
-                runOnUiThread(() -> Toast.makeText(this, "Download failed (" + code + ")", Toast.LENGTH_LONG).show());
                 return;
             }
-
             try (InputStream in = conn.getInputStream()) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ContentValues values = new ContentValues();
@@ -418,44 +516,39 @@ public class MainActivity extends AppCompatActivity {
                 } else {
                     File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
                     if (!dir.exists()) dir.mkdirs();
-                    File outFile = new File(dir, filename);
-                    try (OutputStream out = new FileOutputStream(outFile)) {
+                    try (OutputStream out = new FileOutputStream(new File(dir, filename))) {
                         copyStream(in, out);
                     }
                 }
             }
             conn.disconnect();
-            runOnUiThread(() -> Toast.makeText(this, "بیک اپ محفوظ ہو گیا (Downloads): " + filename, Toast.LENGTH_LONG).show());
+            runOnUiThread(() -> Toast.makeText(this, "Saved to Downloads: " + filename, Toast.LENGTH_LONG).show());
         } catch (Exception e) {
-            runOnUiThread(() -> Toast.makeText(this, "Backup error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            runOnUiThread(() -> Toast.makeText(this, "Download error: " + e.getMessage(), Toast.LENGTH_LONG).show());
         }
     }
 
     private void copyStream(InputStream in, OutputStream out) throws IOException {
         byte[] buf = new byte[8192];
         int len;
-        while ((len = in.read(buf)) > 0) {
-            out.write(buf, 0, len);
-        }
+        while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
     }
 
     private byte[] readAllBytes(InputStream is) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         byte[] buf = new byte[4096];
         int len;
-        while ((len = is.read(buf)) > 0) {
-            baos.write(buf, 0, len);
-        }
+        while ((len = is.read(buf)) > 0) baos.write(buf, 0, len);
         return baos.toByteArray();
     }
 
     private void bootOfflineServer() {
         try {
             File wwwDir = new File(getFilesDir(), "www");
-            File dbFile = new File(getFilesDir(), "kiryana.db");
+            File dbFile = new File(getFilesDir(), "raseed_khata.db");
             File tmpDir = getCacheDir();
 
-            SharedPreferences prefs = getSharedPreferences("kiryana_prefs", MODE_PRIVATE);
+            SharedPreferences prefs = getSharedPreferences("raseed_khata_prefs", MODE_PRIVATE);
             long currentVersion = 1;
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -471,12 +564,10 @@ public class MainActivity extends AppCompatActivity {
                 prefs.edit().putLong("extracted_version", currentVersion).apply();
             }
 
-            // Check for OTA code updates from GitHub Release (fast timeout if offline)
             checkAndApplyOtaUpdate(wwwDir);
-            setStatus("Kiryana POS شروع ہو رہا ہے...\nStarting Offline Server...");
+            setStatus("Loading Raseed Khata...");
 
             File phpBin = new File(getApplicationInfo().nativeLibraryDir, "libphp_cli.so");
-            appendLog("PHP bin: " + phpBin.getAbsolutePath() + " exists=" + phpBin.exists() + " canExec=" + phpBin.canExecute());
             if (!phpBin.exists()) {
                 showErrorScreen("PHP binary missing in APK!");
                 return;
@@ -494,8 +585,8 @@ public class MainActivity extends AppCompatActivity {
                     "-t", wwwDir.getAbsolutePath()
             );
             Map<String, String> env = pb.environment();
-            env.put("KIRYANA_DB_DRIVER", "sqlite");
-            env.put("KIRYANA_SQLITE_PATH", dbFile.getAbsolutePath());
+            env.put("APP_DB_DRIVER", "sqlite");
+            env.put("APP_SQLITE_PATH", dbFile.getAbsolutePath());
             env.put("TMPDIR", tmpDir.getAbsolutePath());
             pb.redirectErrorStream(true);
 
@@ -504,9 +595,7 @@ public class MainActivity extends AppCompatActivity {
             new Thread(() -> {
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(phpProcess.getInputStream()))) {
                     String line;
-                    while ((line = br.readLine()) != null) {
-                        appendLog(line);
-                    }
+                    while ((line = br.readLine()) != null) appendLog(line);
                 } catch (IOException ignored) {}
             }).start();
 
@@ -531,11 +620,7 @@ public class MainActivity extends AppCompatActivity {
                 s.connect(new InetSocketAddress(host, port), 200);
                 return true;
             } catch (IOException ignored) {
-                try {
-                    Thread.sleep(150);
-                } catch (InterruptedException ie) {
-                    return false;
-                }
+                try { Thread.sleep(150); } catch (InterruptedException ie) { return false; }
             }
         }
         return false;
@@ -557,24 +642,19 @@ public class MainActivity extends AppCompatActivity {
 
     private void copyAssetFile(AssetManager assets, String assetPath, File destFile) throws IOException {
         File parent = destFile.getParentFile();
-        if (parent != null && !parent.exists()) {
-            parent.mkdirs();
-        }
-        try (InputStream in = assets.open(assetPath);
-             OutputStream out = new FileOutputStream(destFile)) {
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        try (InputStream in = assets.open(assetPath); OutputStream out = new FileOutputStream(destFile)) {
             byte[] buf = new byte[8192];
             int len;
-            while ((len = in.read(buf)) > 0) {
-                out.write(buf, 0, len);
-            }
+            while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
         }
     }
 
     public void printCurrentPage() {
         PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
         if (printManager != null && webView != null) {
-            PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter("KiryanaPOS-Receipt");
-            printManager.print("KiryanaPOS-Receipt", adapter, new PrintAttributes.Builder().build());
+            PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter("RaseedKhata-Receipt");
+            printManager.print("RaseedKhata-Receipt", adapter, new PrintAttributes.Builder().build());
         }
     }
 

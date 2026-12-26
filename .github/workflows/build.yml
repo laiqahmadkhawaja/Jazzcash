@@ -134,7 +134,7 @@ jobs:
           chmod +x "${GITHUB_WORKSPACE}/android/app/src/main/jniLibs/arm64-v8a/libphp_cli.so"
           ls -lh "${GITHUB_WORKSPACE}/android/app/src/main/jniLibs/arm64-v8a/libphp_cli.so"
 
-      - name: Package Kiryana PHP & Offline Assets into Android assets/www
+      - name: Package Raseed Khata PHP & Offline Assets into Android assets/www
         run: |
           mkdir -p android/app/src/main/assets/www
           rsync -av \
@@ -153,10 +153,10 @@ jobs:
         working-directory: android
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload Kiryana POS APK Artifact
+      - name: Upload Raseed Khata APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: KiryanaPOS-Offline-APK
+          name: RaseedKhata-Offline-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
