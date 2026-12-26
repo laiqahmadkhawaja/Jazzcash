@@ -62,6 +62,9 @@ function ensure_raseed_migrations(PDO $pdo): void
     if (!in_array('pin_enabled', $shopCols, true)) {
         $pdo->exec("ALTER TABLE shop_settings ADD COLUMN pin_enabled INTEGER NOT NULL DEFAULT 1");
     }
+    if (!in_array('local_printer_share', $shopCols, true)) {
+        $pdo->exec("ALTER TABLE shop_settings ADD COLUMN local_printer_share TEXT NOT NULL DEFAULT ''");
+    }
 
     $walletCols = $cols('wallets');
     if (!in_array('account_number', $walletCols, true)) {

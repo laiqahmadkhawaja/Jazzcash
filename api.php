@@ -692,7 +692,7 @@ try {
         $in = json_input();
         $fields = [];
         $params = [];
-        foreach (['shop_name', 'address', 'phone', 'receipt_footer', 'printer_mac', 'printer_name'] as $col) {
+        foreach (['shop_name', 'address', 'phone', 'receipt_footer', 'printer_mac', 'printer_name', 'local_printer_share'] as $col) {
             if (array_key_exists($col, $in)) {
                 $fields[] = "$col = ?";
                 $params[] = trim((string)$in[$col]);
@@ -706,6 +706,53 @@ try {
             $pdo->prepare("UPDATE shop_settings SET " . implode(', ', $fields) . " WHERE id = 1")->execute($params);
         }
         json_out(get_bootstrap_data($pdo));
+    }
+
+    if ($action === 'print_local') {
+        $in = json_input();
+        $b64 = (string)($in['escpos_base64'] ?? '');
+        $raw = base64_decode($b64, true);
+        if ($raw === false || $raw === '') {
+            json_out(['ok' => false, 'error' => 'Invalid or empty ESC/POS print data'], 400);
+        }
+
+        $share = trim((string)($in['local_printer_share'] ?? ''));
+        if ($share === '') {
+            $share = trim((string)$pdo->query("SELECT local_printer_share FROM shop_settings WHERE id = 1")->fetchColumn());
+        }
+        if ($share === '') {
+            json_out(['ok' => false, 'error' => 'Local printer share name is not configured (set it in More)'], 400);
+        }
+
+        if (preg_match('/^[A-Za-z0-9 _.-]+$/', $share)) {
+            $shareTarget = '\\\\127.0.0.1\\' . $share;
+        } elseif (preg_match('/^\\\\\\\\[A-Za-z0-9.-]+\\\\[A-Za-z0-9 _.-]+$/', $share)) {
+            $shareTarget = $share;
+        } else {
+            json_out(['ok' => false, 'error' => 'Invalid printer share name. Use e.g. POS58 or \\\\127.0.0.1\\POS58'], 400);
+        }
+
+        if (PHP_OS_FAMILY !== 'Windows') {
+            json_out(['ok' => false, 'error' => 'Local Windows printer sharing requires a Windows host'], 400);
+        }
+
+        $tmpFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'raseed_print_' . uniqid('', true) . '.bin';
+        if (file_put_contents($tmpFile, $raw) === false) {
+            json_out(['ok' => false, 'error' => 'Failed to write temporary print buffer'], 500);
+        }
+
+        $cmd = 'cmd /c copy /b ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($shareTarget) . ' 2>&1';
+        $out = [];
+        $code = 1;
+        exec($cmd, $out, $code);
+        @unlink($tmpFile);
+
+        if ($code !== 0) {
+            $msg = trim(implode(' ', $out)) ?: 'Failed to send job to ' . $shareTarget;
+            json_out(['ok' => false, 'error' => $msg, 'exit_code' => $code], 500);
+        }
+
+        json_out(['ok' => true, 'printer' => $shareTarget]);
     }
 
     if ($action === 'checkpoint_db') {

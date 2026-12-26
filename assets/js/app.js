@@ -1082,6 +1082,21 @@
             </div>
 
             <div class="card-box">
+                <div style="font-weight:800;margin-bottom:6px">Local PC USB Thermal Printer (Windows Share)</div>
+                <div style="font-size:13px;color:var(--text-muted);margin-bottom:10px">
+                    Printer connected to PC via USB (no Wi-Fi). Share printer in Windows (e.g. <strong>POS58</strong>) and enter its Share Name below.
+                </div>
+                <div class="field">
+                    <label>Windows Printer Share Name</label>
+                    <input id="st-local-printer" class="input" placeholder="e.g. POS58" value="${esc(s.local_printer_share || '')}">
+                </div>
+                <div class="bank-btn-grid-2" style="margin-top:0">
+                    <button class="btn btn-primary" id="btn-save-local-printer">Save Share Name</button>
+                    <button class="btn btn-outline" id="btn-test-local-print">Test PC Print</button>
+                </div>
+            </div>
+
+            <div class="card-box">
                 <div style="font-weight:800;margin-bottom:6px">Data &amp; Backup (Uninstall-Safe)</div>
                 <div id="auto-backup-status" style="font-size:13px;color:var(--text-muted);margin-bottom:10px"></div>
                 <button class="btn btn-soft btn-lg hidden" id="btn-enable-autobackup" style="margin-bottom:8px">Enable Auto-Backup (Survives Uninstall)</button>
@@ -1181,6 +1196,28 @@
                 udhaar_amount: 0,
                 items: [{ name: 'Test Print Item', qty: 1, line_total: 100 }],
             }, false);
+        };
+
+        document.getElementById('btn-save-local-printer').onclick = async () => {
+            const share = document.getElementById('st-local-printer').value.trim();
+            await api('update_settings', { method: 'POST', body: { local_printer_share: share } });
+            toast(share ? 'PC printer saved: ' + share : 'PC printer cleared');
+            renderMore();
+        };
+
+        document.getElementById('btn-test-local-print').onclick = async () => {
+            const share = document.getElementById('st-local-printer').value.trim();
+            if (!share) return toast('Enter Windows Printer Share Name first (e.g. POS58)');
+            await api('update_settings', { method: 'POST', body: { local_printer_share: share } });
+            const testBill = {
+                bill_number: state.settings.next_bill_number || 1,
+                created_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+                total_amount: 100,
+                paid_amount: 100,
+                udhaar_amount: 0,
+                items: [{ name: 'Test PC USB Print', qty: 1, line_total: 100 }],
+            };
+            await sendToLocalPrinter(EscPosBuilder.buildBill(testBill, state.settings));
         };
 
         const abStatusEl = document.getElementById('auto-backup-status');
@@ -1283,6 +1320,8 @@
             const b64 = EscPosBuilder.buildBill(bill, s);
             window.RaseedAndroid.printEscPos(s.printer_mac, b64);
             toast('Sent to ' + (s.printer_name || 'Thermal Printer'));
+        } else if (autoPrint && s.local_printer_share) {
+            sendToLocalPrinter(EscPosBuilder.buildBill(bill, s));
         }
     }
 
@@ -1309,14 +1348,30 @@
         openPrintModal('Bank Receipt', receiptHtml, () => EscPosBuilder.buildBankReceipt(rec, s));
     }
 
+    async function sendToLocalPrinter(escPosB64) {
+        try {
+            const res = await api('print_local', {
+                method: 'POST',
+                body: { escpos_base64: escPosB64 },
+            });
+            toast('Printed on PC (' + (res.printer || state.settings.local_printer_share) + ')');
+            return true;
+        } catch (err) {
+            toast(err.message || 'PC Print failed');
+            return false;
+        }
+    }
+
     function openPrintModal(title, receiptHtml, escPosFn, printOnlyHtml = null) {
         const printable = printOnlyHtml || receiptHtml;
+        const hasLocalPrinter = Boolean(state.settings.local_printer_share);
         openModal(title, `
             ${receiptHtml}
             <div class="bank-btn-grid-2" style="margin-top:0">
-                <button class="btn btn-primary" id="mp-bt-print">Bluetooth Print</button>
+                <button class="btn btn-primary" id="mp-bt-print">${hasLocalPrinter && !(window.RaseedAndroid && window.RaseedAndroid.printEscPos) ? 'PC USB Print' : 'Bluetooth Print'}</button>
                 <button class="btn btn-outline" id="mp-sys-print">System / PDF Print</button>
             </div>
+            ${hasLocalPrinter && window.RaseedAndroid && window.RaseedAndroid.printEscPos ? `<button class="btn btn-soft btn-lg" id="mp-local-print" style="margin-top:8px">PC USB Print (${esc(state.settings.local_printer_share)})</button>` : ''}
         `);
 
         document.getElementById('mp-bt-print').onclick = () => {
@@ -1328,11 +1383,18 @@
                 }
                 const ok = window.RaseedAndroid.printEscPos(state.settings.printer_mac, escPosFn());
                 toast(ok ? 'Printed to ' + state.settings.printer_name : 'Printer connection failed');
+            } else if (hasLocalPrinter) {
+                sendToLocalPrinter(escPosFn());
             } else {
                 $printArea.innerHTML = printable;
                 window.print();
             }
         };
+
+        const localBtn = document.getElementById('mp-local-print');
+        if (localBtn) {
+            localBtn.onclick = () => sendToLocalPrinter(escPosFn());
+        }
 
         document.getElementById('mp-sys-print').onclick = () => {
             $printArea.innerHTML = printable;
