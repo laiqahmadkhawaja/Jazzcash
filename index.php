@@ -144,7 +144,7 @@
     <input type="file" id="hidden-picture-input" accept="image/*" class="sr-file-input">
     <input type="file" id="hidden-pdf-input" accept="application/pdf,.pdf" class="sr-file-input">
 
-    <script src="assets/js/escpos.js?v=2"></script>
-    <script src="assets/js/app.js?v=2"></script>
+    <script src="assets/js/escpos.js?v=3"></script>
+    <script src="assets/js/app.js?v=3"></script>
 </body>
 </html>

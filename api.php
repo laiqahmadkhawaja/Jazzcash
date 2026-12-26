@@ -715,6 +715,32 @@ try {
         json_out(get_bootstrap_data($pdo));
     }
 
+    $resolveWindowsShare = static function (string $share): string {
+        if (preg_match('/^[A-Za-z0-9 _.-]+$/', $share)) {
+            return '\\\\127.0.0.1\\' . $share;
+        }
+        if (preg_match('/^\\\\\\\\[A-Za-z0-9.-]+\\\\[A-Za-z0-9 _.-]+$/', $share)) {
+            return $share;
+        }
+        return '';
+    };
+
+    $sendRawToShare = static function (string $raw, string $shareTarget): array {
+        $tmpFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'raseed_print_' . uniqid('', true) . '.bin';
+        if (file_put_contents($tmpFile, $raw) === false) {
+            return [false, 'Failed to write temporary print buffer', 500];
+        }
+        $cmd = 'cmd /c copy /b ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($shareTarget) . ' 2>&1';
+        $out = [];
+        $code = 1;
+        exec($cmd, $out, $code);
+        @unlink($tmpFile);
+        if ($code !== 0) {
+            return [false, trim(implode(' ', $out)) ?: 'Failed to send job to ' . $shareTarget, 500];
+        }
+        return [true, '', 0];
+    };
+
     if ($action === 'print_local') {
         $in = json_input();
         $b64 = (string)($in['escpos_base64'] ?? '');
@@ -731,32 +757,72 @@ try {
             json_out(['ok' => false, 'error' => 'Local printer share name is not configured (set it in More)'], 400);
         }
 
-        if (preg_match('/^[A-Za-z0-9 _.-]+$/', $share)) {
-            $shareTarget = '\\\\127.0.0.1\\' . $share;
-        } elseif (preg_match('/^\\\\\\\\[A-Za-z0-9.-]+\\\\[A-Za-z0-9 _.-]+$/', $share)) {
-            $shareTarget = $share;
-        } else {
-            json_out(['ok' => false, 'error' => 'Invalid printer share name. Use e.g. POS58 or \\\\127.0.0.1\\POS58'], 400);
+        $shareTarget = $resolveWindowsShare($share);
+        if ($shareTarget === '') {
+            json_out(['ok' => false, 'error' => 'Invalid printer share name. Use e.g. POS-80C or \\\\127.0.0.1\\POS-80C'], 400);
         }
 
         if (PHP_OS_FAMILY !== 'Windows') {
             json_out(['ok' => false, 'error' => 'Local Windows printer sharing requires a Windows host'], 400);
         }
 
-        $tmpFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'raseed_print_' . uniqid('', true) . '.bin';
-        if (file_put_contents($tmpFile, $raw) === false) {
-            json_out(['ok' => false, 'error' => 'Failed to write temporary print buffer'], 500);
+        [$ok, $err, $code] = $sendRawToShare($raw, $shareTarget);
+        if (!$ok) {
+            json_out(['ok' => false, 'error' => $err, 'exit_code' => $code], 500);
         }
 
-        $cmd = 'cmd /c copy /b ' . escapeshellarg($tmpFile) . ' ' . escapeshellarg($shareTarget) . ' 2>&1';
+        json_out(['ok' => true, 'printer' => $shareTarget]);
+    }
+
+    if ($action === 'print_local_pdf') {
+        $in = json_input();
+        $pdfRaw = base64_decode((string)($in['pdf_base64'] ?? ''), true);
+        if ($pdfRaw === false || strlen($pdfRaw) < 10) {
+            json_out(['ok' => false, 'error' => 'Invalid or empty PDF data'], 400);
+        }
+
+        $share = trim((string)($in['local_printer_share'] ?? ''));
+        if ($share === '') {
+            $share = trim((string)$pdo->query("SELECT local_printer_share FROM shop_settings WHERE id = 1")->fetchColumn());
+        }
+        if ($share === '') {
+            json_out(['ok' => false, 'error' => 'Local printer share name is not configured (set it in More)'], 400);
+        }
+        $shareTarget = $resolveWindowsShare($share);
+        if ($shareTarget === '') {
+            json_out(['ok' => false, 'error' => 'Invalid printer share name'], 400);
+        }
+        if (PHP_OS_FAMILY !== 'Windows') {
+            json_out(['ok' => false, 'error' => 'Local Windows printer sharing requires a Windows host'], 400);
+        }
+
+        // Send shop header via raw ESC/POS first if provided
+        $headerB64 = (string)($in['header_escpos_base64'] ?? '');
+        if ($headerB64 !== '') {
+            $headerRaw = base64_decode($headerB64, true);
+            if ($headerRaw !== false && $headerRaw !== '') {
+                $sendRawToShare($headerRaw, $shareTarget);
+            }
+        }
+
+        $tmpPdf = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'raseed_pdf_' . uniqid('', true) . '.pdf';
+        if (file_put_contents($tmpPdf, $pdfRaw) === false) {
+            json_out(['ok' => false, 'error' => 'Failed to write temporary PDF'], 500);
+        }
+
+        $shareNameOnly = preg_replace('/^.*\\\\/', '', $shareTarget);
+        $psScript = '$p = Get-Printer | Where-Object { $_.ShareName -eq ' . escapeshellarg($shareNameOnly) . ' -or $_.Name -eq ' . escapeshellarg($shareNameOnly) . ' } | Select-Object -First 1 -ExpandProperty Name; '
+            . 'if (-not $p) { $p = ' . escapeshellarg($shareNameOnly) . ' }; '
+            . 'Start-Process -FilePath ' . escapeshellarg($tmpPdf) . ' -Verb PrintTo -ArgumentList $p -Wait';
+        $cmd = 'powershell -NoProfile -NonInteractive -Command ' . escapeshellarg($psScript) . ' 2>&1';
         $out = [];
         $code = 1;
         exec($cmd, $out, $code);
-        @unlink($tmpFile);
+        @unlink($tmpPdf);
 
         if ($code !== 0) {
-            $msg = trim(implode(' ', $out)) ?: 'Failed to send job to ' . $shareTarget;
-            json_out(['ok' => false, 'error' => $msg, 'exit_code' => $code], 500);
+            $msg = trim(implode(' ', $out)) ?: 'Failed to print PDF on ' . $shareTarget;
+            json_out(['ok' => false, 'error' => $msg], 500);
         }
 
         json_out(['ok' => true, 'printer' => $shareTarget]);

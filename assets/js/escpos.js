@@ -92,9 +92,8 @@ window.EscPosBuilder = (function () {
         push(ESC, 0x61, 0x01);
         line('================================');
         if (settings.receipt_footer) line(settings.receipt_footer);
-        line('');
-        line('');
-        push(GS, 0x56, 0x00); // Cut if supported
+        push(ESC, 0x64, 0x05);
+        push(GS, 0x56, 0x42, 0x00); // Feed & cut cleanly past cutter blade
         return toBase64(b);
     }
 
@@ -130,8 +129,8 @@ window.EscPosBuilder = (function () {
         push(ESC, 0x61, 0x01);
         line('================================');
         if (settings.receipt_footer) line(settings.receipt_footer);
-        line('\n\n');
-        push(GS, 0x56, 0x00);
+        push(ESC, 0x64, 0x05);
+        push(GS, 0x56, 0x42, 0x00);
         return toBase64(b);
     }
 
@@ -161,7 +160,8 @@ window.EscPosBuilder = (function () {
             line(padLine('Actual Cash', formatRs(closing.actual_cash)));
         }
         line('================================');
-        line('\n\n');
+        push(ESC, 0x64, 0x05);
+        push(GS, 0x56, 0x42, 0x00);
         return toBase64(b);
     }
 
@@ -190,8 +190,8 @@ window.EscPosBuilder = (function () {
         push(ESC, 0x61, 0x01);
         line('================================');
         if (settings.receipt_footer) line(settings.receipt_footer);
-        line('\n\n');
-        push(GS, 0x56, 0x00);
+        push(ESC, 0x64, 0x05);
+        push(GS, 0x56, 0x42, 0x00);
         return toBase64(b);
     }
 
@@ -222,10 +222,91 @@ window.EscPosBuilder = (function () {
         push(ESC, 0x61, 0x01);
         line('================================');
         if (settings.receipt_footer) line(settings.receipt_footer);
+        push(ESC, 0x64, 0x05);
+        push(GS, 0x56, 0x42, 0x00);
+        return toBase64(b);
+    }
+
+    function appendShopHeader(b, settings) {
+        const push = (...arr) => b.push(...arr);
+        const line = (txt = '') => push(...encodeText(txt + '\n'));
+        push(ESC, 0x40);
+        push(ESC, 0x61, 0x01);
+        push(GS, 0x21, 0x11);
+        push(ESC, 0x45, 0x01);
+        line(settings.shop_name || 'Raseed Khata');
+        push(GS, 0x21, 0x00);
+        push(ESC, 0x45, 0x00);
+        if (settings.address) line(settings.address);
+        if (settings.phone) line(settings.phone);
+        line('================================');
+    }
+
+    function buildHeaderOnly(settings) {
+        const b = [];
+        appendShopHeader(b, settings);
+        return toBase64(b);
+    }
+
+    function loadImage(src) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error('Failed to load image for thermal printing'));
+            img.src = src;
+        });
+    }
+
+    async function buildImageWithHeader(src, settings) {
+        const img = await loadImage(src);
+        const targetW = 384; // 58mm thermal width (48 bytes/row)
+        const scale = targetW / (img.naturalWidth || img.width || targetW);
+        const targetH = Math.min(1800, Math.max(1, Math.round((img.naturalHeight || img.height || targetW) * scale)));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        const data = ctx.getImageData(0, 0, targetW, targetH).data;
+        const widthBytes = targetW / 8; // 48
+        const raster = new Array(widthBytes * targetH);
+
+        for (let y = 0; y < targetH; y++) {
+            for (let xb = 0; xb < widthBytes; xb++) {
+                let byte = 0;
+                for (let bit = 0; bit < 8; bit++) {
+                    const x = xb * 8 + bit;
+                    const idx = (y * targetW + x) * 4;
+                    const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+                    if (lum < 145) {
+                        byte |= (0x80 >> bit);
+                    }
+                }
+                raster[y * widthBytes + xb] = byte;
+            }
+        }
+
+        const b = [];
+        const push = (...arr) => b.push(...arr);
+        const line = (txt = '') => push(...encodeText(txt + '\n'));
+
+        appendShopHeader(b, settings);
+        push(ESC, 0x61, 0x01);
+        // GS v 0 m xL xH yL yH d1...dk
+        push(GS, 0x76, 0x30, 0x00, widthBytes & 0xFF, (widthBytes >> 8) & 0xFF, targetH & 0xFF, (targetH >> 8) & 0xFF);
+        for (let i = 0; i < raster.length; i++) b.push(raster[i]);
+        line('');
+        line('================================');
+        if (settings.receipt_footer) line(settings.receipt_footer);
         line('\n\n');
         push(GS, 0x56, 0x00);
         return toBase64(b);
     }
 
-    return { buildBill, buildBankReceipt, buildClosing, buildWalletVoucher, buildUdhaarVoucher, formatRs, formatDateTime };
+    return { buildBill, buildBankReceipt, buildClosing, buildWalletVoucher, buildUdhaarVoucher, buildHeaderOnly, buildImageWithHeader, formatRs, formatDateTime };
 })();

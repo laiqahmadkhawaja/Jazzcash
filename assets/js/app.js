@@ -1354,19 +1354,37 @@
         openPrintModal('Bank Receipt', receiptHtml, () => EscPosBuilder.buildBankReceipt(rec, s));
     }
 
-    function resolveLocalPrintEndpoint() {
+    function buildShopHeaderHtml() {
+        const s = state.settings;
+        return `
+            <div class="tp-center tp-shop">${esc(s.shop_name || 'Raseed Khata')}</div>
+            ${s.address ? `<div class="tp-center">${esc(s.address)}</div>` : ''}
+            ${s.phone ? `<div class="tp-center">${esc(s.phone)}</div>` : ''}
+            <div class="tp-sep-double"></div>
+        `;
+    }
+
+    function buildShopFooterHtml() {
+        const s = state.settings;
+        return `
+            <div class="tp-sep-double"></div>
+            ${s.receipt_footer ? `<div class="tp-center">${esc(s.receipt_footer)}</div>` : ''}
+        `;
+    }
+
+    function resolveLocalApiUrl(action) {
         let raw = (state.settings.local_print_url || '').trim();
-        if (!raw) return 'api.php?action=print_local';
+        if (!raw) return 'api.php?action=' + action;
         if (!/^https?:\/\//i.test(raw)) raw = 'http://' + raw;
         raw = raw.replace(/\/+$/, '');
-        if (/api\.php$/i.test(raw)) return raw + '?action=print_local';
-        if (/\/RaseedKhata$/i.test(raw)) return raw + '/api.php?action=print_local';
-        return raw + '/RaseedKhata/api.php?action=print_local';
+        if (/api\.php$/i.test(raw)) return raw + '?action=' + action;
+        if (/\/RaseedKhata$/i.test(raw)) return raw + '/api.php?action=' + action;
+        return raw + '/RaseedKhata/api.php?action=' + action;
     }
 
     async function sendToLocalPrinter(escPosB64) {
         try {
-            const endpoint = resolveLocalPrintEndpoint();
+            const endpoint = resolveLocalApiUrl('print_local');
             const r = await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1382,6 +1400,59 @@
         } catch (err) {
             toast(err.message || 'PC Print failed');
             return false;
+        }
+    }
+
+    function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+                const res = String(reader.result || '');
+                const idx = res.indexOf(',');
+                resolve(idx >= 0 ? res.slice(idx + 1) : res);
+            };
+            reader.onerror = () => reject(new Error('Failed to read file'));
+            reader.readAsDataURL(blob);
+        });
+    }
+
+    async function sendPdfToLocalPrinter(fileOrUrl) {
+        try {
+            let b64;
+            if (typeof fileOrUrl === 'string') {
+                const resp = await fetch(fileOrUrl);
+                const blob = await resp.blob();
+                b64 = await blobToBase64(blob);
+            } else {
+                b64 = await blobToBase64(fileOrUrl);
+            }
+            const endpoint = resolveLocalApiUrl('print_local_pdf');
+            const r = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    pdf_base64: b64,
+                    header_escpos_base64: EscPosBuilder.buildHeaderOnly(state.settings),
+                    local_printer_share: state.settings.local_printer_share || '',
+                }),
+            });
+            const res = await r.json();
+            if (!r.ok || res.ok === false) throw new Error(res.error || 'PC PDF Print failed');
+            toast('PDF sent to PC (' + (res.printer || state.settings.local_printer_share) + ')');
+            return true;
+        } catch (err) {
+            toast(err.message || 'PC PDF Print failed');
+            return false;
+        }
+    }
+
+    function printThermalImageWithHeader(imgUrl) {
+        const html = `<div class="thermal-paper">${buildShopHeaderHtml()}<img src="${esc(imgUrl)}" style="width:100%;filter:grayscale(1) contrast(1.4)">${buildShopFooterHtml()}</div>`;
+        $printArea.innerHTML = html;
+        if (window.RaseedAndroid && window.RaseedAndroid.printWebView) {
+            window.RaseedAndroid.printWebView();
+        } else {
+            window.print();
         }
     }
 
@@ -1430,34 +1501,121 @@
     }
 
     // File pickers for Pick a receipt picture / Print a picture / Print a PDF
+    function openPicturePrintModal(title, imgUrl, extraAction = null) {
+        const hasLocal = Boolean(state.settings.local_printer_share);
+        const hasBt = Boolean(window.RaseedAndroid && window.RaseedAndroid.printEscPos && state.settings.printer_mac);
+        const previewHtml = `<div class="thermal-paper">${buildShopHeaderHtml()}<img src="${esc(imgUrl)}" style="width:100%;filter:grayscale(1) contrast(1.35)">${buildShopFooterHtml()}</div>`;
+
+        openModal(title, `
+            ${previewHtml}
+            <div class="bank-btn-grid-2" style="margin-top:0">
+                ${hasLocal
+                    ? `<button class="btn btn-primary" id="pic-local-print">PC USB Print</button>`
+                    : (hasBt ? `<button class="btn btn-primary" id="pic-bt-print">Bluetooth Print</button>` : `<button class="btn btn-primary" id="pic-sys-print">Print Picture</button>`)
+                }
+                <button class="btn btn-outline" id="pic-sys-print-2">System / PDF Print</button>
+            </div>
+            ${hasLocal && hasBt ? `<button class="btn btn-soft btn-lg" id="pic-bt-print" style="margin-top:8px">Bluetooth Print</button>` : ''}
+            ${extraAction ? `<button class="btn btn-soft btn-lg" id="pic-extra-btn" style="margin-top:8px">${esc(extraAction.label)}</button>` : ''}
+        `);
+
+        const localBtn = document.getElementById('pic-local-print');
+        if (localBtn) {
+            localBtn.onclick = async () => {
+                localBtn.disabled = true;
+                try {
+                    const b64 = await EscPosBuilder.buildImageWithHeader(imgUrl, state.settings);
+                    await sendToLocalPrinter(b64);
+                } catch (err) {
+                    toast(err.message || 'Failed to print image');
+                } finally {
+                    localBtn.disabled = false;
+                }
+            };
+        }
+
+        const btBtn = document.getElementById('pic-bt-print');
+        if (btBtn) {
+            btBtn.onclick = async () => {
+                btBtn.disabled = true;
+                try {
+                    const b64 = await EscPosBuilder.buildImageWithHeader(imgUrl, state.settings);
+                    const ok = window.RaseedAndroid.printEscPos(state.settings.printer_mac, b64);
+                    toast(ok ? 'Printed to ' + state.settings.printer_name : 'Printer connection failed');
+                } catch (err) {
+                    toast(err.message || 'Bluetooth print failed');
+                } finally {
+                    btBtn.disabled = false;
+                }
+            };
+        }
+
+        const sys1 = document.getElementById('pic-sys-print');
+        if (sys1) sys1.onclick = () => { closeModal(); printThermalImageWithHeader(imgUrl); };
+        const sys2 = document.getElementById('pic-sys-print-2');
+        if (sys2) sys2.onclick = () => { closeModal(); printThermalImageWithHeader(imgUrl); };
+
+        if (extraAction) {
+            document.getElementById('pic-extra-btn').onclick = extraAction.onClick;
+        }
+    }
+
+    function openPdfPrintModal(title, fileName, fileSizeBytes, fileOrUrl) {
+        const hasLocal = Boolean(state.settings.local_printer_share);
+        const sizeKb = fileSizeBytes ? Math.max(1, Math.round(fileSizeBytes / 1024)) + ' KB' : '';
+        openModal(title, `
+            <div class="thermal-paper" style="margin-bottom:12px">
+                ${buildShopHeaderHtml()}
+                <div style="text-align:center;padding:10px 4px">
+                    <div style="font-weight:800;font-size:14px">PDF Document</div>
+                    <div style="font-size:12px;word-break:break-all;margin-top:4px">${esc(fileName || 'Document.pdf')}</div>
+                    ${sizeKb ? `<div style="font-size:11px;color:#666;margin-top:2px">${esc(sizeKb)}</div>` : ''}
+                </div>
+                ${buildShopFooterHtml()}
+            </div>
+            <div class="bank-btn-grid-2" style="margin-top:0">
+                ${hasLocal
+                    ? `<button class="btn btn-primary" id="pdf-local-go">PC USB Print</button>`
+                    : `<button class="btn btn-primary" id="pdf-go">System / PDF Print</button>`
+                }
+                <button class="btn btn-outline" id="pdf-sys-go">System / PDF Print</button>
+            </div>
+        `);
+
+        const localBtn = document.getElementById('pdf-local-go');
+        if (localBtn) {
+            localBtn.onclick = async () => {
+                localBtn.disabled = true;
+                await sendPdfToLocalPrinter(fileOrUrl);
+                localBtn.disabled = false;
+            };
+        }
+
+        const sysHandler = () => {
+            $printArea.innerHTML = `<div class="thermal-paper">${buildShopHeaderHtml()}<div class="tp-center">PDF: ${esc(fileName || 'Document.pdf')}</div>${buildShopFooterHtml()}</div>`;
+            closeModal();
+            if (window.RaseedAndroid && window.RaseedAndroid.printWebView) window.RaseedAndroid.printWebView();
+            else window.print();
+        };
+        const sys1 = document.getElementById('pdf-go');
+        if (sys1) sys1.onclick = sysHandler;
+        const sys2 = document.getElementById('pdf-sys-go');
+        if (sys2) sys2.onclick = sysHandler;
+    }
+
     document.getElementById('hidden-receipt-img-input').addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
         const url = URL.createObjectURL(file);
-        openModal('Receipt Picture Loaded', `
-            <div style="text-align:center;margin-bottom:12px">
-                <img src="${url}" style="max-height:220px;border-radius:10px;border:1px solid var(--border)">
-            </div>
-            <div class="bank-btn-grid-2" style="margin-top:0">
-                <button class="btn btn-primary" id="rp-fill">Fill Details &amp; Print</button>
-                <button class="btn btn-outline" id="rp-direct">Direct Print Picture</button>
-            </div>
-        `);
-        document.getElementById('rp-fill').onclick = () => {
-            closeModal();
-            renderTypeReceipt({ bank_name: 'JazzCash / Bank' });
-            state.subview = 'type_receipt';
-            updateTopBar();
-        };
-        document.getElementById('rp-direct').onclick = () => {
-            $printArea.innerHTML = `<div class="thermal-paper"><img src="${url}" style="width:100%;filter:grayscale(1) contrast(1.4)"></div>`;
-            closeModal();
-            if (window.RaseedAndroid && window.RaseedAndroid.printWebView) {
-                window.RaseedAndroid.printWebView();
-            } else {
-                window.print();
+        openPicturePrintModal('Receipt Picture Loaded', url, {
+            label: 'Fill Details & Print',
+            onClick: () => {
+                closeModal();
+                renderTypeReceipt({ bank_name: 'JazzCash / Bank' });
+                state.subview = 'type_receipt';
+                updateTopBar();
             }
-        };
+        });
         e.target.value = '';
     });
 
@@ -1465,33 +1623,14 @@
         const file = e.target.files[0];
         if (!file) return;
         const url = URL.createObjectURL(file);
-        const html = `<div class="thermal-paper"><img src="${url}" style="width:100%;filter:grayscale(1) contrast(1.35)"></div>`;
-        openModal('Print Picture', `
-            ${html}
-            <button class="btn btn-primary btn-lg" id="pp-go">Print Picture</button>
-        `);
-        document.getElementById('pp-go').onclick = () => {
-            $printArea.innerHTML = html;
-            closeModal();
-            if (window.RaseedAndroid && window.RaseedAndroid.printWebView) window.RaseedAndroid.printWebView();
-            else window.print();
-        };
+        openPicturePrintModal('Print Picture', url);
         e.target.value = '';
     });
 
     document.getElementById('hidden-pdf-input').addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
-        const url = URL.createObjectURL(file);
-        openModal('Print PDF: ' + file.name, `
-            <iframe src="${url}" style="width:100%;height:320px;border:1px solid var(--border);border-radius:10px;margin-bottom:12px"></iframe>
-            <button class="btn btn-primary btn-lg" id="pdf-go">Print PDF</button>
-        `);
-        document.getElementById('pdf-go').onclick = () => {
-            closeModal();
-            if (window.RaseedAndroid && window.RaseedAndroid.printWebView) window.RaseedAndroid.printWebView();
-            else window.print();
-        };
+        openPdfPrintModal('Print PDF', file.name, file.size, file);
         e.target.value = '';
     });
 
@@ -1880,40 +2019,20 @@
     function showSharedFileModal(payload) {
         if (!payload || !payload.url) return;
         if (payload.isPdf) {
-            openModal('Shared PDF Ready to Print', `
-                <iframe src="${esc(payload.url)}" style="width:100%;height:320px;border:1px solid var(--border);border-radius:10px;margin-bottom:12px"></iframe>
-                <button class="btn btn-primary btn-lg" id="shared-pdf-go">Print PDF</button>
-            `);
-            document.getElementById('shared-pdf-go').onclick = () => {
-                closeModal();
-                if (window.RaseedAndroid && window.RaseedAndroid.printWebView) window.RaseedAndroid.printWebView();
-                else window.print();
-            };
+            const pdfName = payload.name || payload.url.split('/').pop() || 'Shared_Document.pdf';
+            openPdfPrintModal('Shared PDF Ready to Print', pdfName, 0, payload.url);
             return;
         }
 
-        const printHtml = `<div class="thermal-paper"><img src="${esc(payload.url)}" style="width:100%;filter:grayscale(1) contrast(1.4)"></div>`;
-        openModal('Shared Receipt Picture', `
-            <div style="text-align:center;margin-bottom:12px">
-                <img src="${esc(payload.url)}" style="max-height:240px;max-width:100%;border-radius:10px;border:1px solid var(--border)">
-            </div>
-            <div class="bank-btn-grid-2" style="margin-top:0">
-                <button class="btn btn-primary" id="shared-direct-print">Direct Print Picture</button>
-                <button class="btn btn-outline" id="shared-fill-receipt">Save as Bank Receipt</button>
-            </div>
-        `);
-        document.getElementById('shared-direct-print').onclick = () => {
-            $printArea.innerHTML = printHtml;
-            closeModal();
-            if (window.RaseedAndroid && window.RaseedAndroid.printWebView) window.RaseedAndroid.printWebView();
-            else window.print();
-        };
-        document.getElementById('shared-fill-receipt').onclick = () => {
-            closeModal();
-            renderTypeReceipt({ bank_name: 'JazzCash / Bank' });
-            state.subview = 'type_receipt';
-            updateTopBar();
-        };
+        openPicturePrintModal('Shared Receipt Picture', payload.url, {
+            label: 'Save as Bank Receipt',
+            onClick: () => {
+                closeModal();
+                renderTypeReceipt({ bank_name: 'JazzCash / Bank' });
+                state.subview = 'type_receipt';
+                updateTopBar();
+            }
+        });
     }
 
     window.handleAndroidSharedFile = function (payload) {
