@@ -197,7 +197,7 @@
                         <div class="hero-sub-label">Moved today</div>
                         <div class="hero-sub-val">${rs(state.stats.moved_today)}</div>
                     </div>
-                    <div class="hero-sub-box">
+                    <div class="hero-sub-box" id="hero-receipts-box" style="cursor:pointer">
                         <div class="hero-sub-label">Receipts</div>
                         <div class="hero-sub-val">${state.stats.receipts_today}</div>
                     </div>
@@ -312,8 +312,16 @@
             document.getElementById('hidden-pdf-input').click();
         };
 
+        document.getElementById('hero-receipts-box').onclick = () => {
+            state.registerFilter = 'all';
+            setRoute('register', null);
+        };
+
         $view.querySelectorAll('.list-card[data-kind="bill"]').forEach(card => {
             card.onclick = () => openBillPreviewById(card.dataset.id);
+        });
+        $view.querySelectorAll('.list-card[data-kind="bank"]').forEach(card => {
+            card.onclick = () => openBankReceiptPreviewById(card.dataset.id);
         });
     }
 
@@ -725,6 +733,9 @@
         $view.querySelectorAll('.list-card[data-kind="bill"]').forEach(card => {
             card.onclick = () => openBillPreviewById(card.dataset.id);
         });
+        $view.querySelectorAll('.list-card[data-kind="bank"]').forEach(card => {
+            card.onclick = () => openBankReceiptPreviewById(card.dataset.id);
+        });
     }
 
     // ==================== WALLETS ====================
@@ -1036,8 +1047,21 @@
 
     // ==================== PRINTING & MODALS ====================
     async function openBillPreviewById(id) {
-        const res = await api('get_bill', { query: 'id=' + id });
-        showBillPrintModal(res.bill, false);
+        try {
+            const res = await api('get_bill', { query: 'id=' + id });
+            showBillPrintModal(res.bill, false);
+        } catch (err) {
+            toast(err.message);
+        }
+    }
+
+    async function openBankReceiptPreviewById(id) {
+        try {
+            const res = await api('get_bank_receipt', { query: 'id=' + id });
+            showBankReceiptPrintModal(res.bank_receipt);
+        } catch (err) {
+            toast(err.message);
+        }
     }
 
     function showBillPrintModal(bill, autoPrint = false) {

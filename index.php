@@ -107,10 +107,10 @@
     <!-- Hidden 58mm Thermal Print Area -->
     <div id="print-area" class="print-area"></div>
 
-    <!-- Hidden File Inputs -->
-    <input type="file" id="hidden-receipt-img-input" accept="image/*" class="hidden">
-    <input type="file" id="hidden-picture-input" accept="image/*" class="hidden">
-    <input type="file" id="hidden-pdf-input" accept="application/pdf,.pdf" class="hidden">
+    <!-- Hidden File Inputs (sr-file-input so Android WebView always triggers onShowFileChooser) -->
+    <input type="file" id="hidden-receipt-img-input" accept="image/*" class="sr-file-input">
+    <input type="file" id="hidden-picture-input" accept="image/*" class="sr-file-input">
+    <input type="file" id="hidden-pdf-input" accept="application/pdf,.pdf" class="sr-file-input">
 
     <script src="assets/js/escpos.js"></script>
     <script src="assets/js/app.js"></script>

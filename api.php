@@ -193,6 +193,15 @@ try {
         json_out(['ok' => true, 'bill' => $b]);
     }
 
+    if ($action === 'get_bank_receipt') {
+        $id = (int)($_GET['id'] ?? 0);
+        $stmt = $pdo->prepare("SELECT * FROM bank_receipts WHERE id = ?");
+        $stmt->execute([$id]);
+        $rec = $stmt->fetch();
+        if (!$rec) json_out(['ok' => false, 'error' => 'Receipt not found'], 404);
+        json_out(['ok' => true, 'bank_receipt' => $rec]);
+    }
+
     if ($action === 'add_preset_item') {
         $in = json_input();
         $name = trim((string)($in['name'] ?? ''));

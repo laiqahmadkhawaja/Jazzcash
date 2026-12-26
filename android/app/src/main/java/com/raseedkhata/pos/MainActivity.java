@@ -160,9 +160,18 @@ public class MainActivity extends AppCompatActivity {
                     fileUploadCallback.onReceiveValue(null);
                 }
                 fileUploadCallback = filePathCallback;
-                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
+                Intent intent;
+                try {
+                    intent = fileChooserParams != null ? fileChooserParams.createIntent() : new Intent(Intent.ACTION_GET_CONTENT);
+                    if (intent.getAction() == null) {
+                        intent.setAction(Intent.ACTION_GET_CONTENT);
+                    }
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                } catch (Exception e) {
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                }
                 fileChooserLauncher.launch(Intent.createChooser(intent, "Select File"));
                 return true;
             }
