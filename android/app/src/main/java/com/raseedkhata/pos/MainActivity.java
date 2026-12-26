@@ -22,6 +22,7 @@ import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -572,6 +573,7 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void exportSqliteBackup() {
             new Thread(() -> {
+                checkpointDatabase();
                 File dbFile = new File(getFilesDir(), "raseed_khata.db");
                 if (!dbFile.exists()) {
                     notifyBackupResult(false, "Database file not found");
@@ -603,6 +605,97 @@ public class MainActivity extends AppCompatActivity {
                     notifyBackupResult(false, "Backup error: " + e.getMessage());
                 }
             }).start();
+        }
+
+        @JavascriptInterface
+        public void syncAutoBackup() {
+            new Thread(MainActivity.this::syncExternalBackup).start();
+        }
+
+        @JavascriptInterface
+        public boolean hasAutoBackupPermission() {
+            return hasExternalBackupPermission();
+        }
+
+        @JavascriptInterface
+        public void requestAutoBackupPermission() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    try {
+                        Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                        intent.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        Intent intent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                        startActivity(intent);
+                    }
+                } else {
+                    ActivityCompat.requestPermissions(MainActivity.this, new String[]{
+                            Manifest.permission.READ_EXTERNAL_STORAGE,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    }, REQ_PERMISSIONS);
+                }
+            });
+        }
+    }
+
+    private boolean hasExternalBackupPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager();
+        }
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private File getExternalBackupFile() {
+        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "RaseedKhata");
+        return new File(dir, "raseed_khata_auto.db");
+    }
+
+    private void checkpointDatabase() {
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(BASE_URL + "api.php?action=checkpoint_db").openConnection();
+            conn.setConnectTimeout(1000);
+            conn.setReadTimeout(2000);
+            conn.getResponseCode();
+            conn.disconnect();
+        } catch (Exception ignored) {}
+    }
+
+    private void restoreExternalBackupIfNeeded(File dbFile) {
+        try {
+            if (dbFile.exists() && dbFile.length() > 0) return;
+            if (!hasExternalBackupPermission()) return;
+            File extBackup = getExternalBackupFile();
+            if (!extBackup.exists() || extBackup.length() < 100) return;
+            try (InputStream in = new FileInputStream(extBackup);
+                 OutputStream out = new FileOutputStream(dbFile)) {
+                copyStream(in, out);
+            }
+            appendLog("Restored DB from " + extBackup.getAbsolutePath());
+            runOnUiThread(() -> Toast.makeText(MainActivity.this, "Previous database restored automatically!", Toast.LENGTH_LONG).show());
+        } catch (Exception e) {
+            appendLog("Auto-restore error: " + e.getMessage());
+        }
+    }
+
+    private synchronized void syncExternalBackup() {
+        try {
+            if (!hasExternalBackupPermission()) return;
+            checkpointDatabase();
+            File dbFile = new File(getFilesDir(), "raseed_khata.db");
+            if (!dbFile.exists() || dbFile.length() < 100) return;
+            File extFile = getExternalBackupFile();
+            File dir = extFile.getParentFile();
+            if (dir != null && !dir.exists()) dir.mkdirs();
+            File tmpFile = new File(dir, "raseed_khata_auto.db.tmp");
+            try (InputStream in = new FileInputStream(dbFile);
+                 OutputStream out = new FileOutputStream(tmpFile)) {
+                copyStream(in, out);
+            }
+            if (extFile.exists()) extFile.delete();
+            tmpFile.renameTo(extFile);
+        } catch (Exception e) {
+            appendLog("Auto-backup sync error: " + e.getMessage());
         }
     }
 
@@ -684,6 +777,7 @@ public class MainActivity extends AppCompatActivity {
             }
 
             checkAndApplyOtaUpdate(wwwDir);
+            restoreExternalBackupIfNeeded(dbFile);
             setStatus("Loading Raseed Khata...");
 
             File phpBin = new File(getApplicationInfo().nativeLibraryDir, "libphp_cli.so");
@@ -805,7 +899,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        new Thread(this::syncExternalBackup).start();
+    }
+
+    @Override
     protected void onDestroy() {
+        syncExternalBackup();
         if (phpProcess != null) {
             phpProcess.destroy();
             phpProcess = null;

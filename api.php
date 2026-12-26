@@ -708,7 +708,13 @@ try {
         json_out(get_bootstrap_data($pdo));
     }
 
+    if ($action === 'checkpoint_db') {
+        $pdo->exec('PRAGMA wal_checkpoint(TRUNCATE);');
+        json_out(['ok' => true]);
+    }
+
     if ($action === 'backup_db') {
+        $pdo->exec('PRAGMA wal_checkpoint(TRUNCATE);');
         $sqlitePath = getenv('APP_SQLITE_PATH')
             ?: getenv('RASEED_SQLITE_PATH')
             ?: getenv('KIRYANA_SQLITE_PATH')
@@ -721,6 +727,36 @@ try {
         header('Content-Length: ' . filesize($sqlitePath));
         readfile($sqlitePath);
         exit;
+    }
+
+    if ($action === 'restore_db') {
+        $tmpPath = null;
+        if (!empty($_FILES['file']['tmp_name']) && is_uploaded_file($_FILES['file']['tmp_name'])) {
+            $tmpPath = $_FILES['file']['tmp_name'];
+            $bytes = file_get_contents($tmpPath);
+        } else {
+            $bytes = file_get_contents('php://input');
+        }
+        if (!$bytes || strlen($bytes) < 100 || substr($bytes, 0, 16) !== "SQLite format 3\0") {
+            json_out(['ok' => false, 'error' => 'Invalid SQLite database file'], 400);
+        }
+        $sqlitePath = getenv('APP_SQLITE_PATH')
+            ?: getenv('RASEED_SQLITE_PATH')
+            ?: getenv('KIRYANA_SQLITE_PATH')
+            ?: (__DIR__ . '/database/raseed_khata.db');
+        $pdo = null;
+        @unlink($sqlitePath . '-wal');
+        @unlink($sqlitePath . '-shm');
+        if (file_put_contents($sqlitePath, $bytes) === false) {
+            json_out(['ok' => false, 'error' => 'Failed to write database file'], 500);
+        }
+        $newPdo = new PDO('sqlite:' . $sqlitePath, null, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+        $newPdo->exec('PRAGMA journal_mode = WAL;');
+        ensure_raseed_migrations($newPdo);
+        json_out(['ok' => true]);
     }
 
     json_out(['ok' => false, 'error' => "Unknown action: $action"], 400);

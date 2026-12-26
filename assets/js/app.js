@@ -78,6 +78,10 @@
         if (data.preset_items) state.preset_items = data.preset_items;
         if (data.customers) state.customers = data.customers;
         if (data.recent) state.recent = data.recent;
+        if (method === 'POST' && action !== 'verify_pin' && window.RaseedAndroid && typeof window.RaseedAndroid.syncAutoBackup === 'function') {
+            clearTimeout(api._syncTimer);
+            api._syncTimer = setTimeout(() => window.RaseedAndroid.syncAutoBackup(), 1200);
+        }
         return data;
     }
 
@@ -1078,8 +1082,14 @@
             </div>
 
             <div class="card-box">
-                <div style="font-weight:800;margin-bottom:10px">Data &amp; Backup</div>
-                <button class="btn btn-outline btn-lg" id="btn-backup-db">Download SQLite Backup (.db)</button>
+                <div style="font-weight:800;margin-bottom:6px">Data &amp; Backup (Uninstall-Safe)</div>
+                <div id="auto-backup-status" style="font-size:13px;color:var(--text-muted);margin-bottom:10px"></div>
+                <button class="btn btn-soft btn-lg hidden" id="btn-enable-autobackup" style="margin-bottom:8px">Enable Auto-Backup (Survives Uninstall)</button>
+                <div class="bank-btn-grid-2" style="margin-top:0">
+                    <button class="btn btn-outline" id="btn-backup-db">Download Backup (.db)</button>
+                    <button class="btn btn-primary" id="btn-restore-db">Restore Backup (.db)</button>
+                </div>
+                <input type="file" id="restore-db-input" accept=".db,application/octet-stream,*/*" class="sr-file-input">
             </div>
         `;
 
@@ -1173,11 +1183,49 @@
             }, false);
         };
 
+        const abStatusEl = document.getElementById('auto-backup-status');
+        const abEnableBtn = document.getElementById('btn-enable-autobackup');
+        if (window.RaseedAndroid && typeof window.RaseedAndroid.hasAutoBackupPermission === 'function') {
+            const hasPerm = window.RaseedAndroid.hasAutoBackupPermission();
+            if (hasPerm) {
+                abStatusEl.innerHTML = 'Auto-Backup: <strong style="color:var(--green-primary)">Active</strong> (Documents/RaseedKhata/raseed_khata_auto.db)';
+                window.RaseedAndroid.syncAutoBackup();
+            } else {
+                abStatusEl.innerHTML = 'Auto-Backup: <strong style="color:var(--maroon)">Permission Needed</strong> — enable so your database survives app uninstall.';
+                abEnableBtn.classList.remove('hidden');
+                abEnableBtn.onclick = () => {
+                    window.RaseedAndroid.requestAutoBackupPermission();
+                };
+            }
+        } else {
+            abStatusEl.textContent = 'Export or restore your SQLite database file anytime.';
+        }
+
         document.getElementById('btn-backup-db').onclick = () => {
             if (window.RaseedAndroid && typeof window.RaseedAndroid.exportSqliteBackup === 'function') {
                 window.RaseedAndroid.exportSqliteBackup();
             } else {
                 window.location.href = 'api.php?action=backup_db';
+            }
+        };
+
+        const restoreInput = document.getElementById('restore-db-input');
+        document.getElementById('btn-restore-db').onclick = () => restoreInput.click();
+        restoreInput.onchange = async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            try {
+                const fd = new FormData();
+                fd.append('file', file);
+                const res = await fetch('api.php?action=restore_db', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (!data.ok) throw new Error(data.error || 'Restore failed');
+                toast('Database restored! Reloading...');
+                setTimeout(() => window.location.reload(), 900);
+            } catch (err) {
+                toast(err.message);
+            } finally {
+                e.target.value = '';
             }
         };
     }
