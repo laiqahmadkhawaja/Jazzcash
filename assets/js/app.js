@@ -102,20 +102,53 @@
         if (e.target === $modalOverlay) closeModal();
     });
 
+    const routeHistory = [{ tab: 'home', subview: null }];
+
     // Navigation
-    function setRoute(tab, subview = null) {
+    function setRoute(tab, subview = null, pushHistory = true) {
         state.tab = tab;
         state.subview = subview;
+        if (pushHistory) {
+            const top = routeHistory[routeHistory.length - 1];
+            if (!top || top.tab !== tab || top.subview !== subview) {
+                routeHistory.push({ tab, subview });
+                if (routeHistory.length > 30) routeHistory.shift();
+            }
+        }
         document.querySelectorAll('.nav-item').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.tab === tab && !subview);
         });
         render();
     }
 
+    window.handleAndroidBackPress = function () {
+        const pinScreen = document.getElementById('pin-lock-screen');
+        if (pinScreen && !pinScreen.classList.contains('hidden')) {
+            return false;
+        }
+        if ($modalOverlay && !$modalOverlay.classList.contains('hidden')) {
+            closeModal();
+            return true;
+        }
+        if (routeHistory.length > 1) {
+            routeHistory.pop();
+            const prev = routeHistory[routeHistory.length - 1];
+            setRoute(prev.tab, prev.subview, false);
+            return true;
+        }
+        if (state.subview) {
+            setRoute(state.tab, null, false);
+            return true;
+        }
+        if (state.tab !== 'home') {
+            setRoute('home', null, false);
+            return true;
+        }
+        return false;
+    };
+
     $topBack.addEventListener('click', () => {
-        if (state.subview === 'customer_ledger') {
-            setRoute('home', 'udhaar');
-        } else {
+        if (!window.handleAndroidBackPress()) {
             setRoute(state.tab, null);
         }
     });
