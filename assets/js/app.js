@@ -736,7 +736,10 @@
                 <button class="btn btn-maroon" id="btn-gave-udhaar">+ Give Udhaar</button>
                 <button class="btn btn-primary" id="btn-got-payment">Receive Payment</button>
             </div>
-            <div class="section-head"><span class="section-title">Ledger History</span></div>
+            <div class="section-head">
+                <span class="section-title">Ledger History</span>
+                <button class="btn btn-soft" id="btn-print-ledger" style="padding:6px 12px;font-size:12px">Print Ledger</button>
+            </div>
             <div class="list-stack">${entriesHtml}</div>
         `;
 
@@ -767,6 +770,33 @@
 
         document.getElementById('btn-gave-udhaar').onclick = () => openEntryModal('gave');
         document.getElementById('btn-got-payment').onclick = () => openEntryModal('got');
+        document.getElementById('btn-print-ledger').onclick = () => {
+            const entries = state.activeCustomerEntries || [];
+            const rowsHtml = entries.length ? entries.map(e => `
+                <div class="tp-row">
+                    <span>${e.type === 'gave' ? 'Udhaar' : 'Paid'} · ${esc(EscPosBuilder.formatDateTime(e.created_at))}</span>
+                    <span>${e.type === 'gave' ? '+' : '-'}${rs(e.amount)}</span>
+                </div>
+                ${e.note ? `<div style="font-size:11px;color:#555;margin-bottom:2px">${esc(e.note)}</div>` : ''}
+            `).join('') : `<div class="tp-center">No entries</div>`;
+
+            const ledgerHtml = `
+                <div class="thermal-paper">
+                    ${buildShopHeaderHtml()}
+                    <div class="tp-center"><strong>CUSTOMER LEDGER</strong></div>
+                    <div class="tp-sep"></div>
+                    <div class="tp-row"><span>Customer</span><span>${esc(c.name)}</span></div>
+                    ${c.phone ? `<div class="tp-row"><span>Phone</span><span>${esc(c.phone)}</span></div>` : ''}
+                    <div class="tp-row"><span>Printed</span><span>${esc(EscPosBuilder.formatDateTime())}</span></div>
+                    <div class="tp-sep"></div>
+                    ${rowsHtml}
+                    <div class="tp-sep"></div>
+                    <div class="tp-row tp-total"><span>NET BALANCE</span><span>${rs(c.balance)}</span></div>
+                    ${buildShopFooterHtml()}
+                </div>
+            `;
+            openPrintModal(`Ledger: ${c.name}`, ledgerHtml, () => EscPosBuilder.buildCustomerLedger(c, entries, state.settings));
+        };
         $view.querySelectorAll('.list-card[data-kind="udhaar"]').forEach(card => {
             card.onclick = () => openVoucher('udhaar', card.dataset.id);
         });

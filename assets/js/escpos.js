@@ -358,5 +358,49 @@ window.EscPosBuilder = (function () {
         return toBase64(b);
     }
 
-    return { buildBill, buildBankReceipt, buildClosing, buildWalletVoucher, buildUdhaarVoucher, buildHeaderOnly, buildImageWithHeader, formatRs, formatDateTime };
+    function buildCustomerLedger(customer, entries, settings) {
+        const b = [];
+        activeCols = getCols(settings);
+        const push = (...arr) => b.push(...arr);
+        const line = (txt = '') => push(...encodeText(txt + '\n'));
+
+        appendShopHeader(b, settings);
+        push(ESC, 0x61, 0x01);
+        push(ESC, 0x45, 0x01);
+        line('CUSTOMER LEDGER');
+        push(ESC, 0x45, 0x00);
+        line(sep('-'));
+
+        push(ESC, 0x61, 0x00);
+        line(padLine('Customer', customer.name || ''));
+        if (customer.phone) line(padLine('Phone', customer.phone));
+        line(padLine('Printed', formatDateTime()));
+        line(sep('-'));
+
+        if (!entries || !entries.length) {
+            line('No entries.');
+        } else {
+            entries.forEach(e => {
+                const tag = e.type === 'gave' ? 'Udhaar' : 'Paid';
+                const sign = e.type === 'gave' ? '+' : '-';
+                line(padLine(tag + ' ' + formatDateTime(e.created_at), sign + formatRs(e.amount)));
+                if (e.note) line('  ' + e.note);
+            });
+        }
+
+        line(sep('-'));
+        push(ESC, 0x45, 0x01);
+        push(GS, 0x21, 0x01);
+        line(padLine('NET BALANCE', formatRs(customer.balance)));
+        push(GS, 0x21, 0x00);
+        push(ESC, 0x45, 0x00);
+        push(ESC, 0x61, 0x01);
+        line(sep('='));
+        if (settings.receipt_footer) line(settings.receipt_footer);
+        push(ESC, 0x64, 0x05);
+        push(GS, 0x56, 0x42, 0x00);
+        return toBase64(b);
+    }
+
+    return { buildBill, buildBankReceipt, buildClosing, buildWalletVoucher, buildUdhaarVoucher, buildCustomerLedger, buildHeaderOnly, buildImageWithHeader, formatRs, formatDateTime };
 })();
