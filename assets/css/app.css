@@ -889,7 +889,7 @@ html, body {
         margin: 2mm;
     }
     body { background: #fff !important; }
-    .app-shell, .modal-overlay, .splash-loader, .toast { display: none !important; }
+    .app-shell, .modal-overlay, .splash-loader, .pin-lock-screen, .toast { display: none !important; }
     .print-area {
         display: block !important;
         width: 54mm;
@@ -907,4 +907,169 @@ html, body {
         background: #fff;
     }
     .print-area img { max-width: 100%; height: auto; }
+}
+
+/* PIN Lock Screen */
+.pin-lock-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 9500;
+    background: linear-gradient(165deg, #0E3325 0%, #134632 58%, #1B5E43 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+.pin-box {
+    width: 100%;
+    max-width: 340px;
+    text-align: center;
+    color: #fff;
+}
+.pin-logo {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 12px;
+    border-radius: 18px;
+    background: rgba(255,255,255,0.12);
+    border: 2px solid var(--gold);
+    color: var(--gold);
+    font-size: 24px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.pin-title { margin: 0; font-size: 22px; font-weight: 800; }
+.pin-sub { margin: 4px 0 18px; font-size: 13px; color: rgba(255,255,255,0.78); }
+.pin-dots {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+.pin-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid rgba(255,255,255,0.5);
+    transition: all 0.15s ease;
+}
+.pin-dot.filled {
+    background: var(--gold);
+    border-color: var(--gold);
+    transform: scale(1.1);
+}
+.pin-dots.shake {
+    animation: pinShake 0.35s ease;
+}
+@keyframes pinShake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-8px); }
+    50% { transform: translateX(8px); }
+    75% { transform: translateX(-6px); }
+}
+.pin-error-msg {
+    min-height: 18px;
+    font-size: 12.5px;
+    color: #FCA5A5;
+    margin-bottom: 6px;
+}
+.pin-default-hint {
+    font-size: 12px;
+    color: #FDE68A;
+    background: rgba(255,255,255,0.1);
+    padding: 6px 10px;
+    border-radius: 8px;
+    margin-bottom: 12px;
+}
+.pin-keypad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-bottom: 14px;
+}
+.pin-key {
+    height: 54px;
+    border-radius: 14px;
+    border: 1px solid rgba(255,255,255,0.18);
+    background: rgba(255,255,255,0.1);
+    color: #fff;
+    font-size: 21px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.pin-key:active { background: rgba(255,255,255,0.25); }
+.pin-key-fn { font-size: 15px; color: #FDE68A; }
+.btn-gold {
+    background: var(--gold);
+    color: #0E3325;
+    font-weight: 800;
+    border: none;
+    border-radius: 12px;
+    padding: 13px 18px;
+    width: 100%;
+    font-size: 15px;
+    cursor: pointer;
+}
+
+/* Voucher Modal */
+.voucher-box {
+    background: #F9FAFB;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    margin-bottom: 14px;
+}
+.voucher-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px dashed var(--border);
+}
+.voucher-badge {
+    display: inline-block;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    background: var(--green-soft);
+    color: var(--green-primary);
+}
+.voucher-badge.red { background: var(--maroon-soft); color: var(--maroon); }
+.voucher-amt-big { font-size: 22px; font-weight: 800; color: var(--green-primary); }
+.voucher-amt-big.red { color: var(--maroon); }
+.voucher-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 0;
+    font-size: 13px;
+}
+.voucher-row span:first-child { color: var(--text-muted); }
+.voucher-row strong, .voucher-row span:last-child { text-align: right; }
+
+/* Category & Product Search Bar */
+.qb-filter-bar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.qb-filter-bar .search-wrap { flex: 1; }
+.cat-pills {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    margin-bottom: 10px;
+    scrollbar-width: none;
+}
+.cat-pills::-webkit-scrollbar { display: none; }
+.preset-cat-tag {
+    font-size: 10px;
+    color: var(--text-muted);
+    margin-top: 2px;
 }

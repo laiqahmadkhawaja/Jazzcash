@@ -91,6 +91,8 @@ public class MainActivity extends AppCompatActivity {
     private ValueCallback<Uri[]> fileUploadCallback;
     private ActivityResultLauncher<Intent> fileChooserLauncher;
     private final StringBuilder phpLog = new StringBuilder();
+    private volatile boolean webPageLoaded = false;
+    private JSONObject pendingSharedFile = null;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -124,6 +126,19 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return false;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url != null && url.startsWith(BASE_URL)) {
+                    webPageLoaded = true;
+                    if (pendingSharedFile != null) {
+                        JSONObject payload = pendingSharedFile;
+                        pendingSharedFile = null;
+                        deliverSharedFileToWebView(payload);
+                    }
+                }
             }
 
             @Override
@@ -251,7 +266,100 @@ public class MainActivity extends AppCompatActivity {
 
         setContentView(root);
         requestRuntimePermissions();
+        handleIncomingIntent(getIntent());
         new Thread(this::bootOfflineServer).start();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action)) return;
+
+        Uri streamUri;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            streamUri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        } else {
+            streamUri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        }
+        if (streamUri == null && intent.getClipData() != null && intent.getClipData().getItemCount() > 0) {
+            streamUri = intent.getClipData().getItemAt(0).getUri();
+        }
+        if (streamUri == null) return;
+
+        final Uri finalUri = streamUri;
+        final String fallbackType = intent.getType();
+        intent.setAction(null);
+
+        new Thread(() -> {
+            try {
+                String mimeType = getContentResolver().getType(finalUri);
+                if (mimeType == null || mimeType.isEmpty()) {
+                    mimeType = fallbackType != null ? fallbackType : "image/jpeg";
+                }
+                String ext = ".jpg";
+                if (mimeType.contains("pdf")) {
+                    ext = ".pdf";
+                } else if (mimeType.contains("png")) {
+                    ext = ".png";
+                } else if (mimeType.contains("webp")) {
+                    ext = ".webp";
+                }
+
+                File cacheDir = new File(getFilesDir(), "www/shared_cache");
+                if (!cacheDir.exists()) cacheDir.mkdirs();
+
+                File[] oldFiles = cacheDir.listFiles();
+                if (oldFiles != null) {
+                    long cutoff = System.currentTimeMillis() - 3600_000L;
+                    for (File f : oldFiles) {
+                        if (f.lastModified() < cutoff) f.delete();
+                    }
+                }
+
+                String fileName = "shared_" + System.currentTimeMillis() + ext;
+                File outFile = new File(cacheDir, fileName);
+                try (InputStream in = getContentResolver().openInputStream(finalUri);
+                     OutputStream out = new FileOutputStream(outFile)) {
+                    if (in == null) return;
+                    copyStream(in, out);
+                }
+
+                JSONObject payload = new JSONObject();
+                payload.put("url", BASE_URL + "shared_cache/" + fileName);
+                payload.put("mime", mimeType);
+                payload.put("name", fileName);
+                payload.put("isPdf", mimeType.contains("pdf"));
+
+                runOnUiThread(() -> {
+                    if (webPageLoaded && webView != null && webView.getVisibility() == View.VISIBLE) {
+                        deliverSharedFileToWebView(payload);
+                    } else {
+                        pendingSharedFile = payload;
+                    }
+                });
+            } catch (Exception e) {
+                appendLog("Share intent error: " + e.getMessage());
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Could not load shared file: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    private void deliverSharedFileToWebView(JSONObject payload) {
+        if (webView == null || payload == null) return;
+        String js = "window.__pendingSharedFile = " + payload.toString() + ";"
+                + "if (typeof window.handleAndroidSharedFile === 'function') {"
+                + "  window.handleAndroidSharedFile(window.__pendingSharedFile);"
+                + "  window.__pendingSharedFile = null;"
+                + "}";
+        webView.evaluateJavascript(js, null);
     }
 
     private void requestRuntimePermissions() {

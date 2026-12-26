@@ -38,7 +38,13 @@ function get_period_start(PDO $pdo): string
 function get_bootstrap_data(PDO $pdo): array
 {
     $settings = $pdo->query("SELECT * FROM shop_settings WHERE id = 1")->fetch();
+    if ($settings) {
+        $settings['is_default_pin'] = (($settings['pin_code'] ?? '1234') === '1234');
+        $settings['pin_enabled'] = (int)($settings['pin_enabled'] ?? 1);
+        unset($settings['pin_code']);
+    }
     $wallets = $pdo->query("SELECT * FROM wallets ORDER BY sort_order ASC, id ASC")->fetchAll();
+    $categories = $pdo->query("SELECT * FROM categories ORDER BY sort_order ASC, name ASC")->fetchAll();
     $presets = $pdo->query("SELECT * FROM preset_items ORDER BY sort_order ASC, id ASC")->fetchAll();
     $customers = $pdo->query("SELECT * FROM customers ORDER BY balance DESC, name ASC")->fetchAll();
 
@@ -88,6 +94,7 @@ function get_bootstrap_data(PDO $pdo): array
             'period_since' => $since,
         ],
         'wallets' => $wallets,
+        'categories' => $categories,
         'preset_items' => $presets,
         'customers' => $customers,
         'recent' => $recent,
@@ -183,7 +190,13 @@ try {
 
     if ($action === 'get_bill') {
         $id = (int)($_GET['id'] ?? 0);
-        $bill = $pdo->prepare("SELECT * FROM bills WHERE id = ?");
+        $bill = $pdo->prepare("
+            SELECT b.*, w.name AS wallet_name, c.name AS customer_name, c.phone AS customer_phone
+            FROM bills b
+            LEFT JOIN wallets w ON w.id = b.wallet_id
+            LEFT JOIN customers c ON c.id = b.customer_id
+            WHERE b.id = ?
+        ");
         $bill->execute([$id]);
         $b = $bill->fetch();
         if (!$b) json_out(['ok' => false, 'error' => 'Bill not found'], 404);
@@ -195,20 +208,164 @@ try {
 
     if ($action === 'get_bank_receipt') {
         $id = (int)($_GET['id'] ?? 0);
-        $stmt = $pdo->prepare("SELECT * FROM bank_receipts WHERE id = ?");
+        $stmt = $pdo->prepare("
+            SELECT br.*, w.name AS wallet_name
+            FROM bank_receipts br
+            LEFT JOIN wallets w ON w.id = br.wallet_id
+            WHERE br.id = ?
+        ");
         $stmt->execute([$id]);
         $rec = $stmt->fetch();
         if (!$rec) json_out(['ok' => false, 'error' => 'Receipt not found'], 404);
         json_out(['ok' => true, 'bank_receipt' => $rec]);
     }
 
+    if ($action === 'get_voucher') {
+        $kind = trim((string)($_GET['kind'] ?? ''));
+        $id = (int)($_GET['id'] ?? 0);
+        if ($id <= 0) json_out(['ok' => false, 'error' => 'Invalid voucher ID'], 400);
+
+        if ($kind === 'bill') {
+            $stmt = $pdo->prepare("
+                SELECT b.*, w.name AS wallet_name, c.name AS customer_name, c.phone AS customer_phone
+                FROM bills b
+                LEFT JOIN wallets w ON w.id = b.wallet_id
+                LEFT JOIN customers c ON c.id = b.customer_id
+                WHERE b.id = ?
+            ");
+            $stmt->execute([$id]);
+            $v = $stmt->fetch();
+            if (!$v) json_out(['ok' => false, 'error' => 'Bill not found'], 404);
+            $items = $pdo->prepare("SELECT item_name AS name, quantity AS qty, unit_price, line_total FROM bill_items WHERE bill_id = ?");
+            $items->execute([$id]);
+            $v['items'] = $items->fetchAll();
+            json_out(['ok' => true, 'kind' => 'bill', 'voucher' => $v]);
+        }
+
+        if ($kind === 'bank') {
+            $stmt = $pdo->prepare("
+                SELECT br.*, w.name AS wallet_name
+                FROM bank_receipts br
+                LEFT JOIN wallets w ON w.id = br.wallet_id
+                WHERE br.id = ?
+            ");
+            $stmt->execute([$id]);
+            $v = $stmt->fetch();
+            if (!$v) json_out(['ok' => false, 'error' => 'Bank receipt not found'], 404);
+            json_out(['ok' => true, 'kind' => 'bank', 'voucher' => $v]);
+        }
+
+        if ($kind === 'wallet') {
+            $stmt = $pdo->prepare("
+                SELECT wt.*, wf.name AS from_wallet_name, wf.account_number AS from_account_number,
+                       wto.name AS to_wallet_name, wto.account_number AS to_account_number
+                FROM wallet_transactions wt
+                LEFT JOIN wallets wf ON wf.id = wt.from_wallet_id
+                LEFT JOIN wallets wto ON wto.id = wt.to_wallet_id
+                WHERE wt.id = ?
+            ");
+            $stmt->execute([$id]);
+            $v = $stmt->fetch();
+            if (!$v) json_out(['ok' => false, 'error' => 'Wallet voucher not found'], 404);
+            json_out(['ok' => true, 'kind' => 'wallet', 'voucher' => $v]);
+        }
+
+        if ($kind === 'udhaar') {
+            $stmt = $pdo->prepare("
+                SELECT u.*, c.name AS customer_name, c.phone AS customer_phone, c.balance AS customer_balance,
+                       w.name AS wallet_name
+                FROM udhaar_entries u
+                JOIN customers c ON c.id = u.customer_id
+                LEFT JOIN wallets w ON w.id = u.wallet_id
+                WHERE u.id = ?
+            ");
+            $stmt->execute([$id]);
+            $v = $stmt->fetch();
+            if (!$v) json_out(['ok' => false, 'error' => 'Udhaar voucher not found'], 404);
+            json_out(['ok' => true, 'kind' => 'udhaar', 'voucher' => $v]);
+        }
+
+        json_out(['ok' => false, 'error' => 'Unknown voucher kind'], 400);
+    }
+
+    if ($action === 'verify_pin') {
+        $in = json_input();
+        $pin = trim((string)($in['pin'] ?? ''));
+        $saved = (string)$pdo->query("SELECT pin_code FROM shop_settings WHERE id = 1")->fetchColumn();
+        if ($saved === '') $saved = '1234';
+        json_out(['ok' => true, 'valid' => hash_equals($saved, $pin)]);
+    }
+
+    if ($action === 'update_pin') {
+        $in = json_input();
+        $newPin = trim((string)($in['new_pin'] ?? ''));
+        $currentPin = trim((string)($in['current_pin'] ?? ''));
+        $pinEnabled = array_key_exists('pin_enabled', $in) ? (int)(bool)$in['pin_enabled'] : null;
+
+        $row = $pdo->query("SELECT pin_code, pin_enabled FROM shop_settings WHERE id = 1")->fetch();
+        $saved = (string)($row['pin_code'] ?? '1234');
+
+        if ($newPin !== '') {
+            if (!preg_match('/^\d{4,6}$/', $newPin)) {
+                json_out(['ok' => false, 'error' => 'PIN must be 4 to 6 digits'], 400);
+            }
+            if ($saved !== '1234' && $currentPin !== '' && !hash_equals($saved, $currentPin)) {
+                json_out(['ok' => false, 'error' => 'Current PIN is incorrect'], 400);
+            }
+            $pdo->prepare("UPDATE shop_settings SET pin_code = ?, pin_enabled = 1 WHERE id = 1")->execute([$newPin]);
+        } elseif ($pinEnabled !== null) {
+            $pdo->prepare("UPDATE shop_settings SET pin_enabled = ? WHERE id = 1")->execute([$pinEnabled]);
+        }
+        json_out(get_bootstrap_data($pdo));
+    }
+
     if ($action === 'add_preset_item') {
         $in = json_input();
         $name = trim((string)($in['name'] ?? ''));
         $price = max(0, (float)($in['price'] ?? 0));
+        $category = trim((string)($in['category'] ?? 'General'));
+        if ($category === '') $category = 'General';
         if ($name === '') json_out(['ok' => false, 'error' => 'Item name required'], 400);
+        $maxCatSort = (int)$pdo->query("SELECT COALESCE(MAX(sort_order), 0) FROM categories")->fetchColumn();
+        $pdo->prepare("INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, ?)")->execute([$category, $maxCatSort + 1]);
         $maxSort = (int)$pdo->query("SELECT COALESCE(MAX(sort_order), 0) FROM preset_items")->fetchColumn();
-        $pdo->prepare("INSERT INTO preset_items (name, default_price, sort_order) VALUES (?, ?, ?)")->execute([$name, $price, $maxSort + 1]);
+        $pdo->prepare("INSERT INTO preset_items (name, category, default_price, sort_order) VALUES (?, ?, ?, ?)")->execute([$name, $category, $price, $maxSort + 1]);
+        json_out(get_bootstrap_data($pdo));
+    }
+
+    if ($action === 'update_preset_item') {
+        $in = json_input();
+        $id = (int)($in['id'] ?? 0);
+        $name = trim((string)($in['name'] ?? ''));
+        $price = max(0, (float)($in['price'] ?? 0));
+        $category = trim((string)($in['category'] ?? 'General'));
+        if ($category === '') $category = 'General';
+        if ($id <= 0 || $name === '') json_out(['ok' => false, 'error' => 'Valid item ID and name required'], 400);
+        $maxCatSort = (int)$pdo->query("SELECT COALESCE(MAX(sort_order), 0) FROM categories")->fetchColumn();
+        $pdo->prepare("INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, ?)")->execute([$category, $maxCatSort + 1]);
+        $pdo->prepare("UPDATE preset_items SET name = ?, category = ?, default_price = ? WHERE id = ?")->execute([$name, $category, $price, $id]);
+        json_out(get_bootstrap_data($pdo));
+    }
+
+    if ($action === 'add_category') {
+        $in = json_input();
+        $name = trim((string)($in['name'] ?? ''));
+        if ($name === '') json_out(['ok' => false, 'error' => 'Category name required'], 400);
+        $maxSort = (int)$pdo->query("SELECT COALESCE(MAX(sort_order), 0) FROM categories")->fetchColumn();
+        $pdo->prepare("INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, ?)")->execute([$name, $maxSort + 1]);
+        json_out(get_bootstrap_data($pdo));
+    }
+
+    if ($action === 'delete_category') {
+        $in = json_input();
+        $id = (int)($in['id'] ?? 0);
+        $stmt = $pdo->prepare("SELECT name FROM categories WHERE id = ?");
+        $stmt->execute([$id]);
+        $catName = $stmt->fetchColumn();
+        if ($catName && $catName !== 'General') {
+            $pdo->prepare("UPDATE preset_items SET category = 'General' WHERE category = ?")->execute([$catName]);
+            $pdo->prepare("DELETE FROM categories WHERE id = ?")->execute([$id]);
+        }
         json_out(get_bootstrap_data($pdo));
     }
 
@@ -320,13 +477,62 @@ try {
         $in = json_input();
         $name = trim((string)($in['name'] ?? ''));
         $type = trim((string)($in['type'] ?? 'bank'));
+        $accountNumber = trim((string)($in['account_number'] ?? ''));
         $color = trim((string)($in['color_hex'] ?? '#2563EB'));
         $balance = (float)($in['balance'] ?? 0);
-        if ($name === '') json_out(['ok' => false, 'error' => 'Wallet name required'], 400);
+        if ($name === '') json_out(['ok' => false, 'error' => 'Account / Wallet name required'], 400);
         $maxSort = (int)$pdo->query("SELECT COALESCE(MAX(sort_order), 0) FROM wallets")->fetchColumn();
-        $pdo->prepare("INSERT INTO wallets (name, type, color_hex, balance, sort_order) VALUES (?, ?, ?, ?, ?)")
-            ->execute([$name, $type, $color, $balance, $maxSort + 1]);
+        $pdo->prepare("INSERT INTO wallets (name, type, account_number, color_hex, balance, sort_order) VALUES (?, ?, ?, ?, ?, ?)")
+            ->execute([$name, $type, $accountNumber, $color, $balance, $maxSort + 1]);
         json_out(get_bootstrap_data($pdo));
+    }
+
+    if ($action === 'update_wallet') {
+        $in = json_input();
+        $id = (int)($in['id'] ?? 0);
+        $name = trim((string)($in['name'] ?? ''));
+        $type = trim((string)($in['type'] ?? 'bank'));
+        $accountNumber = trim((string)($in['account_number'] ?? ''));
+        $color = trim((string)($in['color_hex'] ?? '#2563EB'));
+        if ($id <= 0 || $name === '') json_out(['ok' => false, 'error' => 'Valid account ID and name required'], 400);
+        $pdo->prepare("UPDATE wallets SET name = ?, type = ?, account_number = ?, color_hex = ? WHERE id = ?")
+            ->execute([$name, $type, $accountNumber, $color, $id]);
+        json_out(get_bootstrap_data($pdo));
+    }
+
+    if ($action === 'wallet_ledger') {
+        $id = (int)($_GET['id'] ?? 0);
+        $wStmt = $pdo->prepare("SELECT * FROM wallets WHERE id = ?");
+        $wStmt->execute([$id]);
+        $wallet = $wStmt->fetch();
+        if (!$wallet) json_out(['ok' => false, 'error' => 'Account not found'], 404);
+
+        $stmt = $pdo->prepare("
+            SELECT 'wallet' AS kind, id, ('Wallet ' || UPPER(type)) AS title, COALESCE(NULLIF(note,''), 'Cash movement') AS subtitle,
+                   amount, CASE WHEN to_wallet_id = ? THEN 'in' ELSE 'out' END AS direction, created_at
+            FROM wallet_transactions
+            WHERE from_wallet_id = ? OR to_wallet_id = ?
+            UNION ALL
+            SELECT 'bill' AS kind, id, ('Bill #' || bill_number) AS title, COALESCE(NULLIF(note,''), 'POS Sale') AS subtitle,
+                   paid_amount AS amount, 'in' AS direction, created_at
+            FROM bills
+            WHERE wallet_id = ? AND paid_amount > 0
+            UNION ALL
+            SELECT 'bank' AS kind, id, (bank_name || ' · ' || tx_type) AS title, COALESCE(NULLIF(party_name,''), tid, 'Bank receipt') AS subtitle,
+                   amount, CASE WHEN LOWER(tx_type) LIKE '%receive%' OR LOWER(tx_type) LIKE '%in%' THEN 'in' ELSE 'out' END AS direction, created_at
+            FROM bank_receipts
+            WHERE wallet_id = ?
+            UNION ALL
+            SELECT 'udhaar' AS kind, u.id, (c.name || ' · Wasooli') AS title, COALESCE(NULLIF(u.note,''), c.phone) AS subtitle,
+                   u.amount, 'in' AS direction, u.created_at
+            FROM udhaar_entries u
+            JOIN customers c ON c.id = u.customer_id
+            WHERE u.wallet_id = ? AND u.type = 'got'
+            ORDER BY created_at DESC, id DESC
+            LIMIT 100
+        ");
+        $stmt->execute([$id, $id, $id, $id, $id, $id]);
+        json_out(['ok' => true, 'wallet' => $wallet, 'entries' => $stmt->fetchAll()]);
     }
 
     if ($action === 'save_bank_receipt') {

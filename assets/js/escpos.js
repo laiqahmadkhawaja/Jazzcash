@@ -165,5 +165,67 @@ window.EscPosBuilder = (function () {
         return toBase64(b);
     }
 
-    return { buildBill, buildBankReceipt, buildClosing, formatRs, formatDateTime };
+    function buildWalletVoucher(v, settings) {
+        const b = [];
+        const push = (...arr) => b.push(...arr);
+        const line = (txt = '') => push(...encodeText(txt + '\n'));
+
+        push(ESC, 0x40);
+        push(ESC, 0x61, 0x01);
+        push(ESC, 0x45, 0x01);
+        line(settings.shop_name || 'Raseed Khata');
+        push(ESC, 0x45, 0x00);
+        line('PAYMENT VOUCHER #W-' + v.id);
+        line('================================');
+        push(ESC, 0x61, 0x00);
+        line(padLine('Date', formatDateTime(v.created_at)));
+        line(padLine('Type', String(v.type || '').toUpperCase()));
+        if (v.from_wallet_name) line(padLine('From', v.from_wallet_name));
+        if (v.to_wallet_name) line(padLine('To', v.to_wallet_name));
+        if (v.note) line('Note: ' + v.note);
+        line('--------------------------------');
+        push(ESC, 0x45, 0x01);
+        line(padLine('AMOUNT', formatRs(v.amount)));
+        push(ESC, 0x45, 0x00);
+        push(ESC, 0x61, 0x01);
+        line('================================');
+        if (settings.receipt_footer) line(settings.receipt_footer);
+        line('\n\n');
+        push(GS, 0x56, 0x00);
+        return toBase64(b);
+    }
+
+    function buildUdhaarVoucher(v, settings) {
+        const b = [];
+        const push = (...arr) => b.push(...arr);
+        const line = (txt = '') => push(...encodeText(txt + '\n'));
+
+        push(ESC, 0x40);
+        push(ESC, 0x61, 0x01);
+        push(ESC, 0x45, 0x01);
+        line(settings.shop_name || 'Raseed Khata');
+        push(ESC, 0x45, 0x00);
+        line('UDHAAR VOUCHER #U-' + v.id);
+        line('================================');
+        push(ESC, 0x61, 0x00);
+        line(padLine('Date', formatDateTime(v.created_at)));
+        line(padLine('Customer', v.customer_name || ''));
+        if (v.customer_phone) line(padLine('Phone', v.customer_phone));
+        line(padLine('Type', v.type === 'got' ? 'Payment Received' : 'Udhaar Given'));
+        if (v.wallet_name) line(padLine('Wallet', v.wallet_name));
+        if (v.note) line('Note: ' + v.note);
+        line('--------------------------------');
+        push(ESC, 0x45, 0x01);
+        line(padLine('AMOUNT', formatRs(v.amount)));
+        push(ESC, 0x45, 0x00);
+        line(padLine('Net Balance', formatRs(v.customer_balance)));
+        push(ESC, 0x61, 0x01);
+        line('================================');
+        if (settings.receipt_footer) line(settings.receipt_footer);
+        line('\n\n');
+        push(GS, 0x56, 0x00);
+        return toBase64(b);
+    }
+
+    return { buildBill, buildBankReceipt, buildClosing, buildWalletVoucher, buildUdhaarVoucher, formatRs, formatDateTime };
 })();

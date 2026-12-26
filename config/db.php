@@ -40,8 +40,51 @@ function get_db(): PDO
         if (!$check) {
             require_once __DIR__ . '/setup.php';
             init_raseed_database($pdo);
+        } else {
+            ensure_raseed_migrations($pdo);
         }
     }
 
     return $pdo;
+}
+
+function ensure_raseed_migrations(PDO $pdo): void
+{
+    $cols = static function (string $table) use ($pdo): array {
+        $rows = $pdo->query("PRAGMA table_info($table)")->fetchAll();
+        return array_column($rows, 'name');
+    };
+
+    $shopCols = $cols('shop_settings');
+    if (!in_array('pin_code', $shopCols, true)) {
+        $pdo->exec("ALTER TABLE shop_settings ADD COLUMN pin_code TEXT NOT NULL DEFAULT '1234'");
+    }
+    if (!in_array('pin_enabled', $shopCols, true)) {
+        $pdo->exec("ALTER TABLE shop_settings ADD COLUMN pin_enabled INTEGER NOT NULL DEFAULT 1");
+    }
+
+    $walletCols = $cols('wallets');
+    if (!in_array('account_number', $walletCols, true)) {
+        $pdo->exec("ALTER TABLE wallets ADD COLUMN account_number TEXT NOT NULL DEFAULT ''");
+    }
+
+    $itemCols = $cols('preset_items');
+    if (!in_array('category', $itemCols, true)) {
+        $pdo->exec("ALTER TABLE preset_items ADD COLUMN category TEXT NOT NULL DEFAULT 'General'");
+    }
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            sort_order INTEGER NOT NULL DEFAULT 0
+        );
+    ");
+    $catCount = (int)$pdo->query("SELECT COUNT(*) FROM categories")->fetchColumn();
+    if ($catCount === 0) {
+        $stmtCat = $pdo->prepare("INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, ?)");
+        foreach ([['Mobile Load', 1], ['Cables & Chargers', 2], ['Accessories', 3], ['Audio & Lights', 4], ['Services', 5], ['General', 6]] as $cat) {
+            $stmtCat->execute($cat);
+        }
+    }
 }

@@ -29,6 +29,38 @@
         </div>
     </div>
 
+    <!-- PIN Lock Screen -->
+    <div id="pin-lock-screen" class="pin-lock-screen hidden">
+        <div class="pin-box">
+            <div class="pin-logo">RK</div>
+            <h2 class="pin-title">Raseed Khata</h2>
+            <p class="pin-sub">Enter PIN to Unlock</p>
+            <div id="pin-dots" class="pin-dots">
+                <span class="pin-dot"></span>
+                <span class="pin-dot"></span>
+                <span class="pin-dot"></span>
+                <span class="pin-dot"></span>
+            </div>
+            <div id="pin-error-msg" class="pin-error-msg"></div>
+            <div id="pin-default-hint" class="pin-default-hint hidden">Default PIN: <strong>1234</strong> (Change in More → Security PIN)</div>
+            <div class="pin-keypad">
+                <button type="button" class="pin-key" data-digit="1">1</button>
+                <button type="button" class="pin-key" data-digit="2">2</button>
+                <button type="button" class="pin-key" data-digit="3">3</button>
+                <button type="button" class="pin-key" data-digit="4">4</button>
+                <button type="button" class="pin-key" data-digit="5">5</button>
+                <button type="button" class="pin-key" data-digit="6">6</button>
+                <button type="button" class="pin-key" data-digit="7">7</button>
+                <button type="button" class="pin-key" data-digit="8">8</button>
+                <button type="button" class="pin-key" data-digit="9">9</button>
+                <button type="button" class="pin-key pin-key-fn" data-fn="clear">CLR</button>
+                <button type="button" class="pin-key" data-digit="0">0</button>
+                <button type="button" class="pin-key pin-key-fn" data-fn="back">⌫</button>
+            </div>
+            <button type="button" id="pin-unlock-btn" class="btn btn-gold pin-unlock-btn">Unlock</button>
+        </div>
+    </div>
+
     <div class="app-shell">
         <!-- Top App Bar -->
         <header id="top-bar" class="top-bar">

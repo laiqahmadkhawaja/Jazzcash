@@ -15,21 +15,31 @@ function init_raseed_database(PDO $pdo): void
             next_bill_number INTEGER NOT NULL DEFAULT 7,
             printer_mac TEXT DEFAULT '',
             printer_name TEXT DEFAULT '',
-            last_closed_at TEXT DEFAULT NULL
+            last_closed_at TEXT DEFAULT NULL,
+            pin_code TEXT NOT NULL DEFAULT '1234',
+            pin_enabled INTEGER NOT NULL DEFAULT 1
         );
 
         CREATE TABLE IF NOT EXISTS wallets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             type TEXT NOT NULL DEFAULT 'cash',
+            account_number TEXT NOT NULL DEFAULT '',
             color_hex TEXT NOT NULL DEFAULT '#134632',
             balance REAL NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
             sort_order INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS preset_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'General',
             default_price REAL NOT NULL DEFAULT 0,
             sort_order INTEGER NOT NULL DEFAULT 0
         );
@@ -136,26 +146,43 @@ function init_raseed_database(PDO $pdo): void
         }
     }
 
-    // Seed preset items if empty (matching video's 15 items)
+    // Seed categories if empty
+    $catCount = (int)$pdo->query("SELECT COUNT(*) FROM categories")->fetchColumn();
+    if ($catCount === 0) {
+        $stmtCat = $pdo->prepare("INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, ?)");
+        $cats = [
+            ['Mobile Load', 1],
+            ['Cables & Chargers', 2],
+            ['Accessories', 3],
+            ['Audio & Lights', 4],
+            ['Services', 5],
+            ['General', 6],
+        ];
+        foreach ($cats as $cat) {
+            $stmtCat->execute($cat);
+        }
+    }
+
+    // Seed preset items if empty
     $iCount = (int)$pdo->query("SELECT COUNT(*) FROM preset_items")->fetchColumn();
     if ($iCount === 0) {
-        $stmt = $pdo->prepare("INSERT INTO preset_items (name, default_price, sort_order) VALUES (?, ?, ?)");
+        $stmt = $pdo->prepare("INSERT INTO preset_items (name, category, default_price, sort_order) VALUES (?, ?, ?, ?)");
         $items = [
-            ['Jazz load', 100, 1],
-            ['Telenor load', 100, 2],
-            ['Zong load', 100, 3],
-            ['Ufone load', 100, 4],
-            ['Charger', 450, 5],
-            ['Data cable', 250, 6],
-            ['Mobile cover', 300, 7],
-            ['Photocopy', 20, 8],
-            ['Glass Protector', 150, 9],
-            ['Gionee', 600, 10],
-            ['Wireless Earbuds', 2500, 11],
-            ['Mobile Back Sheet', 150, 12],
-            ['Ringlight', 2350, 13],
-            ['Plokama U160', 2800, 14],
-            ['C to C Cable', 1000, 15],
+            ['Jazz load', 'Mobile Load', 100, 1],
+            ['Telenor load', 'Mobile Load', 100, 2],
+            ['Zong load', 'Mobile Load', 100, 3],
+            ['Ufone load', 'Mobile Load', 100, 4],
+            ['Charger', 'Cables & Chargers', 450, 5],
+            ['Data cable', 'Cables & Chargers', 250, 6],
+            ['Mobile cover', 'Accessories', 300, 7],
+            ['Photocopy', 'Services', 20, 8],
+            ['Glass Protector', 'Accessories', 150, 9],
+            ['Gionee', 'Accessories', 600, 10],
+            ['Wireless Earbuds', 'Audio & Lights', 2500, 11],
+            ['Mobile Back Sheet', 'Accessories', 150, 12],
+            ['Ringlight', 'Audio & Lights', 2350, 13],
+            ['Plokama U160', 'Audio & Lights', 2800, 14],
+            ['C to C Cable', 'Cables & Chargers', 1000, 15],
         ];
         foreach ($items as $it) {
             $stmt->execute($it);

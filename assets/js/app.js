@@ -8,6 +8,7 @@
         settings: {},
         stats: { earned_today: 0, moved_today: 0, receipts_today: 0, total_udhaar: 0 },
         wallets: [],
+        categories: [],
         preset_items: [],
         customers: [],
         recent: [],
@@ -15,11 +16,16 @@
         paidNowEdited: false,
         selectedWalletId: 1,
         selectedCustomerId: null,
+        productSearch: '',
+        selectedCategory: 'All',
         registerFilter: 'all',
         registerSearch: '',
         reportRange: 'today',
         activeCustomer: null,
         activeCustomerEntries: [],
+        activeWallet: null,
+        activeWalletEntries: [],
+        pinUnlocked: false,
     };
 
     const $view = document.getElementById('app-view');
@@ -68,6 +74,7 @@
         if (data.settings) state.settings = data.settings;
         if (data.stats) state.stats = data.stats;
         if (data.wallets) state.wallets = data.wallets;
+        if (data.categories) state.categories = data.categories;
         if (data.preset_items) state.preset_items = data.preset_items;
         if (data.customers) state.customers = data.customers;
         if (data.recent) state.recent = data.recent;
@@ -126,6 +133,8 @@
             customer_ledger: state.activeCustomer ? state.activeCustomer.name : 'Customer Ledger',
             close_day: 'Close the day',
             type_receipt: 'Type bank receipt',
+            products: 'Products & Categories',
+            wallet_ledger: state.activeWallet ? state.activeWallet.name : 'Account Ledger',
         };
         if (state.subview) {
             $topBack.classList.remove('hidden');
@@ -155,6 +164,8 @@
         if (state.subview === 'customer_ledger') return renderCustomerLedger();
         if (state.subview === 'close_day') return renderCloseDay();
         if (state.subview === 'type_receipt') return renderTypeReceipt();
+        if (state.subview === 'products') return renderProductsManager();
+        if (state.subview === 'wallet_ledger') return renderWalletLedger();
 
         if (state.tab === 'home') return renderHome();
         if (state.tab === 'register') return renderRegister();
@@ -317,11 +328,8 @@
             setRoute('register', null);
         };
 
-        $view.querySelectorAll('.list-card[data-kind="bill"]').forEach(card => {
-            card.onclick = () => openBillPreviewById(card.dataset.id);
-        });
-        $view.querySelectorAll('.list-card[data-kind="bank"]').forEach(card => {
-            card.onclick = () => openBankReceiptPreviewById(card.dataset.id);
+        $view.querySelectorAll('.list-card[data-kind]').forEach(card => {
+            card.onclick = () => openVoucher(card.dataset.kind, card.dataset.id);
         });
     }
 
@@ -349,12 +357,27 @@
             paidVal = Math.min(total, Math.max(0, Number(paidInputEl.value) || 0));
         }
 
-        const presetsHtml = state.preset_items.map(p => `
+        const q = (state.productSearch || '').trim().toLowerCase();
+        const cat = state.selectedCategory || 'All';
+        const filteredPresets = state.preset_items.filter(p => {
+            const pCat = p.category || 'General';
+            if (cat !== 'All' && pCat !== cat) return false;
+            if (q && !p.name.toLowerCase().includes(q) && !pCat.toLowerCase().includes(q)) return false;
+            return true;
+        });
+
+        const catNames = ['All', ...state.categories.map(c => c.name)];
+        const catPillsHtml = catNames.map(cName => `
+            <button type="button" class="pill-choice ${cat === cName ? 'active' : ''}" data-cat="${esc(cName)}">${esc(cName)}</button>
+        `).join('');
+
+        const presetsHtml = filteredPresets.length ? filteredPresets.map(p => `
             <button class="preset-card" data-name="${esc(p.name)}" data-price="${p.default_price}">
                 <div class="preset-name">${esc(p.name)}</div>
                 <div class="preset-price">${rs(p.default_price)}</div>
+                <div class="preset-cat-tag">${esc(p.category || 'General')}</div>
             </button>
-        `).join('');
+        `).join('') : `<div class="card-box" style="grid-column:1/-1;text-align:center;color:var(--text-muted)">No matching products</div>`;
 
         const cartHtml = state.cart.map((c, idx) => `
             <div class="cart-row">
@@ -386,9 +409,19 @@
         `).join('');
 
         $view.innerHTML = `
+            <div class="qb-filter-bar">
+                <div class="search-wrap">
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+                    </svg>
+                    <input type="text" id="qb-search" class="input" placeholder="Search products or category..." value="${esc(state.productSearch)}">
+                </div>
+                <button class="btn btn-soft" id="btn-manage-products" style="padding:0 12px;white-space:nowrap">Manage</button>
+            </div>
+            <div class="cat-pills">${catPillsHtml}</div>
             <div class="preset-grid">${presetsHtml}</div>
             <div class="add-preset-row">
-                <button class="add-preset-btn" id="btn-add-preset" title="Add Preset Item">+</button>
+                <button class="add-preset-btn" id="btn-add-preset" title="Add Product">+</button>
             </div>
 
             <div class="custom-item-bar">
@@ -432,25 +465,33 @@
             </button>
         `;
 
+        const qbSearch = document.getElementById('qb-search');
+        qbSearch.oninput = () => {
+            const pos = qbSearch.selectionStart;
+            state.productSearch = qbSearch.value;
+            renderQuickBill();
+            const next = document.getElementById('qb-search');
+            if (next) {
+                next.focus();
+                next.setSelectionRange(pos, pos);
+            }
+        };
+
+        $view.querySelectorAll('[data-cat]').forEach(btn => {
+            btn.onclick = () => {
+                state.selectedCategory = btn.dataset.cat;
+                renderQuickBill();
+            };
+        });
+
+        document.getElementById('btn-manage-products').onclick = () => setRoute('home', 'products');
+
         $view.querySelectorAll('.preset-card').forEach(btn => {
             btn.onclick = () => addToCart(btn.dataset.name, btn.dataset.price);
         });
 
         document.getElementById('btn-add-preset').onclick = () => {
-            openModal('Add Quick Bill Item', `
-                <div class="field"><label>Item Name</label><input id="np-name" class="input" placeholder="e.g. Earphones"></div>
-                <div class="field"><label>Default Price (Rs)</label><input id="np-price" type="number" class="input" placeholder="350"></div>
-                <button class="btn btn-primary btn-lg" id="np-save">Save Item</button>
-            `);
-            document.getElementById('np-save').onclick = async () => {
-                const name = document.getElementById('np-name').value.trim();
-                const price = Number(document.getElementById('np-price').value) || 0;
-                if (!name) return toast('Enter item name');
-                await api('add_preset_item', { method: 'POST', body: { name, price } });
-                closeModal();
-                renderQuickBill();
-                toast('Preset item added');
-            };
+            openProductModal(null, () => renderQuickBill());
         };
 
         document.getElementById('qb-other-add').onclick = () => {
@@ -638,7 +679,7 @@
         const c = state.activeCustomer;
         if (!c) return setRoute('home', 'udhaar');
         const entriesHtml = state.activeCustomerEntries.length ? state.activeCustomerEntries.map(e => `
-            <div class="list-card" style="cursor:default">
+            <div class="list-card" data-kind="udhaar" data-id="${e.id}">
                 <div>
                     <div class="list-title">${e.type === 'gave' ? 'Gave Udhaar' : 'Received Payment'}</div>
                     <div class="list-sub">${esc(e.note || '')} · ${esc(e.created_at)}</div>
@@ -689,6 +730,9 @@
 
         document.getElementById('btn-gave-udhaar').onclick = () => openEntryModal('gave');
         document.getElementById('btn-got-payment').onclick = () => openEntryModal('got');
+        $view.querySelectorAll('.list-card[data-kind="udhaar"]').forEach(card => {
+            card.onclick = () => openVoucher('udhaar', card.dataset.id);
+        });
     }
 
     // ==================== REGISTER ====================
@@ -730,11 +774,8 @@
                 renderRegister();
             };
         });
-        $view.querySelectorAll('.list-card[data-kind="bill"]').forEach(card => {
-            card.onclick = () => openBillPreviewById(card.dataset.id);
-        });
-        $view.querySelectorAll('.list-card[data-kind="bank"]').forEach(card => {
-            card.onclick = () => openBankReceiptPreviewById(card.dataset.id);
+        $view.querySelectorAll('.list-card[data-kind]').forEach(card => {
+            card.onclick = () => openVoucher(card.dataset.kind, card.dataset.id);
         });
     }
 
@@ -742,12 +783,12 @@
     function renderWallets() {
         const total = state.wallets.reduce((s, w) => s + (Number(w.balance) || 0), 0);
         const listHtml = state.wallets.map(w => `
-            <div class="list-card" style="cursor:default">
+            <div class="list-card" data-wid="${w.id}">
                 <div class="list-left">
                     <span class="wallet-dot" style="width:14px;height:14px;background:${esc(w.color_hex)}"></span>
                     <div>
                         <div class="list-title">${esc(w.name)}</div>
-                        <div class="list-sub">${esc(w.type.toUpperCase())}</div>
+                        <div class="list-sub">${esc((w.type || 'account').toUpperCase())}${w.account_number ? ' · ' + esc(w.account_number) : ''}</div>
                     </div>
                 </div>
                 <div class="list-amt amt-green">${rs(w.balance)}</div>
@@ -814,17 +855,17 @@
         };
 
         document.getElementById('w-add').onclick = () => {
-            openModal('Add New Wallet / Bank', `
-                <div class="field"><label>Wallet / Bank Name</label><input id="nw-name" class="input" placeholder="e.g. SadaPay / Meezan Bank"></div>
-                <div class="field"><label>Opening Balance (Rs)</label><input id="nw-bal" type="number" class="input" value="0"></div>
-                <div class="field"><label>Color</label><input id="nw-col" type="color" class="input" value="#2563EB" style="height:44px"></div>
-                <button class="btn btn-primary btn-lg" id="nw-save">Create Wallet</button>
-            `);
-            document.getElementById('nw-save').onclick = async () => {
-                await api('add_wallet', { method: 'POST', body: { name: document.getElementById('nw-name').value, balance: document.getElementById('nw-bal').value, color_hex: document.getElementById('nw-col').value } });
-                closeModal(); renderWallets(); toast('Wallet created');
-            };
+            openAccountModal(null, () => renderWallets());
         };
+
+        $view.querySelectorAll('.list-card[data-wid]').forEach(card => {
+            card.onclick = async () => {
+                const res = await api('wallet_ledger', { query: 'id=' + card.dataset.wid });
+                state.activeWallet = res.wallet;
+                state.activeWalletEntries = res.entries;
+                setRoute('wallets', 'wallet_ledger');
+            };
+        });
     }
 
     // ==================== REPORTS ====================
@@ -962,7 +1003,28 @@
     function renderMore() {
         const s = state.settings;
         const printerLabel = s.printer_name ? `${s.printer_name} (${s.printer_mac})` : 'Not paired (Browser / System Print)';
+        const pinOn = Number(s.pin_enabled) === 1;
         $view.innerHTML = `
+            <div class="card-box">
+                <div style="font-weight:800;margin-bottom:10px">Quick Management</div>
+                <div class="bank-btn-grid-2" style="margin-top:0">
+                    <button class="btn btn-soft" id="more-products">Products &amp; Categories</button>
+                    <button class="btn btn-soft" id="more-accounts">Accounts &amp; Wallets</button>
+                </div>
+            </div>
+
+            <div class="card-box">
+                <div style="font-weight:800;margin-bottom:6px">Security PIN Lock</div>
+                <div style="font-size:13px;color:var(--text-muted);margin-bottom:10px">
+                    Status: <strong>${pinOn ? 'Enabled' : 'Disabled'}</strong>${s.is_default_pin ? ' (Using default PIN 1234)' : ''}
+                </div>
+                <div class="bank-btn-grid-2" style="margin-top:0">
+                    <button class="btn btn-primary" id="btn-set-pin">Set / Change PIN</button>
+                    <button class="btn btn-outline" id="btn-toggle-pin">${pinOn ? 'Disable PIN' : 'Enable PIN'}</button>
+                </div>
+                ${pinOn ? `<button class="btn btn-soft btn-lg" id="btn-lock-now" style="margin-top:8px">Lock App Now</button>` : ''}
+            </div>
+
             <div class="card-box">
                 <div style="font-weight:800;margin-bottom:10px">Shop Profile &amp; Receipt Header</div>
                 <div class="field"><label>Shop Name</label><input id="st-name" class="input" value="${esc(s.shop_name)}"></div>
@@ -987,6 +1049,48 @@
                 <button class="btn btn-outline btn-lg" id="btn-backup-db">Download SQLite Backup (.db)</button>
             </div>
         `;
+
+        document.getElementById('more-products').onclick = () => setRoute('more', 'products');
+        document.getElementById('more-accounts').onclick = () => setRoute('wallets', null);
+
+        document.getElementById('btn-set-pin').onclick = () => {
+            const needCurrent = !s.is_default_pin;
+            openModal('Set / Change Security PIN', `
+                ${needCurrent ? `<div class="field"><label>Current PIN</label><input id="pin-cur" type="password" inputmode="numeric" maxlength="6" class="input" placeholder="Enter current PIN"></div>` : ''}
+                <div class="field"><label>New PIN (4 to 6 digits)</label><input id="pin-new" type="password" inputmode="numeric" maxlength="6" class="input" placeholder="e.g. 2580"></div>
+                <div class="field"><label>Confirm New PIN</label><input id="pin-conf" type="password" inputmode="numeric" maxlength="6" class="input" placeholder="Re-enter new PIN"></div>
+                <button class="btn btn-primary btn-lg" id="pin-save-btn">Save PIN</button>
+            `);
+            document.getElementById('pin-save-btn').onclick = async () => {
+                const cur = needCurrent ? document.getElementById('pin-cur').value.trim() : '';
+                const np = document.getElementById('pin-new').value.trim();
+                const cp = document.getElementById('pin-conf').value.trim();
+                if (!/^\d{4,6}$/.test(np)) return toast('PIN must be 4 to 6 digits');
+                if (np !== cp) return toast('PINs do not match');
+                try {
+                    await api('update_pin', { method: 'POST', body: { current_pin: cur, new_pin: np } });
+                    closeModal();
+                    renderMore();
+                    toast('Security PIN updated');
+                } catch (err) {
+                    toast(err.message);
+                }
+            };
+        };
+
+        document.getElementById('btn-toggle-pin').onclick = async () => {
+            await api('update_pin', { method: 'POST', body: { pin_enabled: pinOn ? 0 : 1 } });
+            renderMore();
+            toast(pinOn ? 'PIN Lock disabled' : 'PIN Lock enabled');
+        };
+
+        const lockBtn = document.getElementById('btn-lock-now');
+        if (lockBtn) {
+            lockBtn.onclick = () => {
+                state.pinUnlocked = false;
+                showPinLockScreen();
+            };
+        }
 
         document.getElementById('st-save').onclick = async () => {
             await api('update_settings', {
@@ -1124,7 +1228,8 @@
         openPrintModal('Bank Receipt', receiptHtml, () => EscPosBuilder.buildBankReceipt(rec, s));
     }
 
-    function openPrintModal(title, receiptHtml, escPosFn) {
+    function openPrintModal(title, receiptHtml, escPosFn, printOnlyHtml = null) {
+        const printable = printOnlyHtml || receiptHtml;
         openModal(title, `
             ${receiptHtml}
             <div class="bank-btn-grid-2" style="margin-top:0">
@@ -1143,13 +1248,13 @@
                 const ok = window.RaseedAndroid.printEscPos(state.settings.printer_mac, escPosFn());
                 toast(ok ? 'Printed to ' + state.settings.printer_name : 'Printer connection failed');
             } else {
-                $printArea.innerHTML = receiptHtml;
+                $printArea.innerHTML = printable;
                 window.print();
             }
         };
 
         document.getElementById('mp-sys-print').onclick = () => {
-            $printArea.innerHTML = receiptHtml;
+            $printArea.innerHTML = printable;
             if (window.RaseedAndroid && window.RaseedAndroid.printWebView) {
                 window.RaseedAndroid.printWebView();
             } else {
@@ -1224,11 +1329,447 @@
         e.target.value = '';
     });
 
+    // ==================== PRODUCTS & CATEGORIES MANAGER ====================
+    function openProductModal(item = null, onDone = null) {
+        const cats = state.categories.map(c => c.name);
+        if (!cats.includes('General')) cats.push('General');
+        const currentCat = item ? (item.category || 'General') : (state.selectedCategory !== 'All' ? state.selectedCategory : 'General');
+        const catOpts = cats.map(c => `<option value="${esc(c)}" ${c === currentCat ? 'selected' : ''}>${esc(c)}</option>`).join('');
+
+        openModal(item ? 'Edit Product' : 'Add New Product', `
+            <div class="field"><label>Product Name</label><input id="np-name" class="input" value="${esc(item ? item.name : '')}" placeholder="e.g. Earphones"></div>
+            <div class="field"><label>Default Price (Rs)</label><input id="np-price" type="number" class="input" value="${item ? Math.round(item.default_price) : ''}" placeholder="350" min="0"></div>
+            <div class="field"><label>Category</label><select id="np-cat" class="input">${catOpts}<option value="__new__">+ New Category...</option></select></div>
+            <div class="field hidden" id="np-newcat-wrap"><label>New Category Name</label><input id="np-newcat" class="input" placeholder="e.g. Batteries"></div>
+            <button class="btn btn-primary btn-lg" id="np-save">${item ? 'Update Product' : 'Save Product'}</button>
+        `);
+
+        const catSel = document.getElementById('np-cat');
+        const newCatWrap = document.getElementById('np-newcat-wrap');
+        catSel.onchange = () => {
+            newCatWrap.classList.toggle('hidden', catSel.value !== '__new__');
+        };
+
+        document.getElementById('np-save').onclick = async () => {
+            const name = document.getElementById('np-name').value.trim();
+            const price = Number(document.getElementById('np-price').value) || 0;
+            let category = catSel.value;
+            if (category === '__new__') {
+                category = document.getElementById('np-newcat').value.trim() || 'General';
+            }
+            if (!name) return toast('Enter product name');
+            if (item) {
+                await api('update_preset_item', { method: 'POST', body: { id: item.id, name, price, category } });
+                toast('Product updated');
+            } else {
+                await api('add_preset_item', { method: 'POST', body: { name, price, category } });
+                toast('Product added');
+            }
+            closeModal();
+            if (onDone) onDone();
+        };
+    }
+
+    function renderProductsManager(search = '') {
+        const q = search.trim().toLowerCase();
+        const filtered = state.preset_items.filter(p => {
+            if (!q) return true;
+            return p.name.toLowerCase().includes(q) || (p.category || 'General').toLowerCase().includes(q);
+        });
+
+        const catChips = state.categories.map(c => `
+            <span class="pill-choice" style="display:inline-flex;align-items:center;gap:6px">
+                ${esc(c.name)}
+                ${c.name !== 'General' ? `<button type="button" class="del-cat-btn" data-cid="${c.id}" style="border:none;background:none;color:var(--red);font-weight:800;cursor:pointer;padding:0">&times;</button>` : ''}
+            </span>
+        `).join('');
+
+        const rows = filtered.length ? filtered.map(p => `
+            <div class="list-card" style="cursor:default">
+                <div>
+                    <div class="list-title">${esc(p.name)}</div>
+                    <div class="list-sub">${esc(p.category || 'General')} · ${rs(p.default_price)}</div>
+                </div>
+                <div style="display:flex;gap:6px">
+                    <button class="btn btn-soft edit-prod-btn" data-id="${p.id}" style="padding:6px 10px;font-size:12px">Edit</button>
+                    <button class="btn btn-danger-soft del-prod-btn" data-id="${p.id}" style="padding:6px 10px;font-size:12px">Del</button>
+                </div>
+            </div>
+        `).join('') : `<div class="card-box" style="text-align:center;color:var(--text-muted)">No products found.</div>`;
+
+        $view.innerHTML = `
+            <div class="card-box">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                    <strong>Categories</strong>
+                    <button class="section-link" id="btn-add-cat">+ Add Category</button>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px">${catChips}</div>
+            </div>
+            <div class="search-add-row">
+                <div class="search-wrap">
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+                    </svg>
+                    <input type="text" id="pm-search" class="input" placeholder="Search products..." value="${esc(search)}">
+                </div>
+                <button class="btn btn-primary" id="pm-add-prod" style="padding:0">+ Product</button>
+            </div>
+            <div class="list-stack">${rows}</div>
+        `;
+
+        const sEl = document.getElementById('pm-search');
+        sEl.oninput = () => {
+            const pos = sEl.selectionStart;
+            renderProductsManager(sEl.value);
+            const next = document.getElementById('pm-search');
+            if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+        };
+
+        document.getElementById('pm-add-prod').onclick = () => openProductModal(null, () => renderProductsManager(sEl.value));
+
+        document.getElementById('btn-add-cat').onclick = () => {
+            openModal('Add Category', `
+                <div class="field"><label>Category Name</label><input id="nc-cat-name" class="input" placeholder="e.g. Memory Cards"></div>
+                <button class="btn btn-primary btn-lg" id="nc-cat-save">Save Category</button>
+            `);
+            document.getElementById('nc-cat-save').onclick = async () => {
+                const name = document.getElementById('nc-cat-name').value.trim();
+                if (!name) return toast('Enter category name');
+                await api('add_category', { method: 'POST', body: { name } });
+                closeModal();
+                renderProductsManager(sEl.value);
+                toast('Category added');
+            };
+        };
+
+        $view.querySelectorAll('.del-cat-btn').forEach(btn => {
+            btn.onclick = async () => {
+                await api('delete_category', { method: 'POST', body: { id: btn.dataset.cid } });
+                renderProductsManager(sEl.value);
+                toast('Category removed');
+            };
+        });
+
+        $view.querySelectorAll('.edit-prod-btn').forEach(btn => {
+            btn.onclick = () => {
+                const item = state.preset_items.find(x => Number(x.id) === Number(btn.dataset.id));
+                if (item) openProductModal(item, () => renderProductsManager(sEl.value));
+            };
+        });
+
+        $view.querySelectorAll('.del-prod-btn').forEach(btn => {
+            btn.onclick = async () => {
+                await api('delete_preset_item', { method: 'POST', body: { id: btn.dataset.id } });
+                renderProductsManager(sEl.value);
+                toast('Product deleted');
+            };
+        });
+    }
+
+    // ==================== ACCOUNTS / WALLET LEDGER ====================
+    function openAccountModal(wallet = null, onDone = null) {
+        const types = [
+            ['cash', 'Cash / Galla'],
+            ['jazzcash', 'JazzCash'],
+            ['easypaisa', 'Easypaisa'],
+            ['bank', 'Bank Account'],
+            ['wallet', 'Digital Wallet (SadaPay / NayaPay)'],
+        ];
+        const curType = wallet ? wallet.type : 'bank';
+        const typeOpts = types.map(([v, l]) => `<option value="${v}" ${v === curType ? 'selected' : ''}>${l}</option>`).join('');
+
+        openModal(wallet ? 'Edit Account / Wallet' : 'Add New Account / Wallet', `
+            <div class="field"><label>Account Type</label><select id="nw-type" class="input">${typeOpts}</select></div>
+            <div class="field"><label>Account / Wallet Name</label><input id="nw-name" class="input" value="${esc(wallet ? wallet.name : '')}" placeholder="e.g. Meezan Bank / JazzCash #2"></div>
+            <div class="field"><label>Account / Mobile Number (Optional)</label><input id="nw-acc" class="input" value="${esc(wallet ? (wallet.account_number || '') : '')}" placeholder="e.g. 03001234567 / IBAN"></div>
+            ${wallet ? '' : `<div class="field"><label>Opening Balance (Rs)</label><input id="nw-bal" type="number" class="input" value="0"></div>`}
+            <div class="field"><label>Color</label><input id="nw-col" type="color" class="input" value="${esc(wallet ? wallet.color_hex : '#2563EB')}" style="height:44px"></div>
+            <button class="btn btn-primary btn-lg" id="nw-save">${wallet ? 'Update Account' : 'Create Account'}</button>
+        `);
+
+        document.getElementById('nw-save').onclick = async () => {
+            const name = document.getElementById('nw-name').value.trim();
+            if (!name) return toast('Account name required');
+            const payload = {
+                name,
+                type: document.getElementById('nw-type').value,
+                account_number: document.getElementById('nw-acc').value.trim(),
+                color_hex: document.getElementById('nw-col').value,
+            };
+            if (wallet) {
+                payload.id = wallet.id;
+                await api('update_wallet', { method: 'POST', body: payload });
+                toast('Account updated');
+            } else {
+                payload.balance = document.getElementById('nw-bal').value;
+                await api('add_wallet', { method: 'POST', body: payload });
+                toast('Account created');
+            }
+            closeModal();
+            if (onDone) onDone();
+        };
+    }
+
+    function renderWalletLedger() {
+        const w = state.activeWallet;
+        if (!w) return setRoute('wallets', null);
+        const rows = state.activeWalletEntries.length ? state.activeWalletEntries.map(e => `
+            <div class="list-card" data-kind="${esc(e.kind)}" data-id="${e.id}">
+                <div style="min-width:0">
+                    <div class="list-title">${esc(e.title)}</div>
+                    <div class="list-sub">${esc(e.subtitle)} · ${esc(e.created_at)}</div>
+                </div>
+                <div class="list-amt ${e.direction === 'in' ? 'amt-green' : 'amt-red'}">
+                    ${e.direction === 'in' ? '+' : '-'}${rs(e.amount)}
+                </div>
+            </div>
+        `).join('') : `<div class="card-box" style="text-align:center;color:var(--text-muted)">No transactions in this account yet.</div>`;
+
+        $view.innerHTML = `
+            <section class="hero-card" style="background:${esc(w.color_hex || '#134632')}">
+                <div class="hero-label">${esc((w.type || 'Account').toUpperCase())}${w.account_number ? ' · ' + esc(w.account_number) : ''}</div>
+                <div class="hero-amount">${rs(w.balance)}</div>
+                <div style="margin-top:10px">
+                    <button class="btn btn-soft" id="wl-edit-acc" style="padding:7px 14px;font-size:12px">Edit Account Info</button>
+                </div>
+            </section>
+            <div class="section-head"><span class="section-title">Account Ledger (Tap any row for Voucher)</span></div>
+            <div class="list-stack">${rows}</div>
+        `;
+
+        document.getElementById('wl-edit-acc').onclick = () => {
+            openAccountModal(w, async () => {
+                const res = await api('wallet_ledger', { query: 'id=' + w.id });
+                state.activeWallet = res.wallet;
+                state.activeWalletEntries = res.entries;
+                renderWalletLedger();
+            });
+        };
+
+        $view.querySelectorAll('.list-card[data-kind]').forEach(card => {
+            card.onclick = () => openVoucher(card.dataset.kind, card.dataset.id);
+        });
+    }
+
+    // ==================== VOUCHER VIEWER & PRINTING ====================
+    async function openVoucher(kind, id) {
+        try {
+            const res = await api('get_voucher', { query: `kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}` });
+            const v = res.voucher;
+            const s = state.settings;
+
+            if (kind === 'bill') {
+                return showBillPrintModal(v, false);
+            }
+            if (kind === 'bank') {
+                return showBankReceiptPrintModal(v);
+            }
+
+            if (kind === 'wallet') {
+                const typeLabel = v.type === 'in' ? 'Cash In Voucher' : (v.type === 'out' ? 'Cash Out / Expense Voucher' : 'Account Transfer Voucher');
+                const isOut = v.type === 'out';
+                const detailHtml = `
+                    <div class="voucher-box">
+                        <div class="voucher-head">
+                            <div>
+                                <span class="voucher-badge ${isOut ? 'red' : ''}">${esc(typeLabel)}</span>
+                                <div style="font-size:12px;color:var(--text-muted);margin-top:4px">Voucher #W-${v.id}</div>
+                            </div>
+                            <div class="voucher-amt-big ${isOut ? 'red' : ''}">${rs(v.amount)}</div>
+                        </div>
+                        <div class="voucher-row"><span>Date &amp; Time</span><strong>${esc(EscPosBuilder.formatDateTime(v.created_at))}</strong></div>
+                        ${v.from_wallet_name ? `<div class="voucher-row"><span>From Account</span><strong>${esc(v.from_wallet_name)}${v.from_account_number ? ' (' + esc(v.from_account_number) + ')' : ''}</strong></div>` : ''}
+                        ${v.to_wallet_name ? `<div class="voucher-row"><span>To Account</span><strong>${esc(v.to_wallet_name)}${v.to_account_number ? ' (' + esc(v.to_account_number) + ')' : ''}</strong></div>` : ''}
+                        ${v.note ? `<div class="voucher-row"><span>Note / Details</span><strong>${esc(v.note)}</strong></div>` : ''}
+                    </div>
+                `;
+                const printHtml = `
+                    <div class="thermal-paper">
+                        <div class="tp-center tp-shop">${esc(s.shop_name)}</div>
+                        <div class="tp-center">PAYMENT VOUCHER #W-${v.id}</div>
+                        <div class="tp-sep-double"></div>
+                        <div class="tp-row"><span>Date</span><span>${esc(EscPosBuilder.formatDateTime(v.created_at))}</span></div>
+                        <div class="tp-row"><span>Type</span><span>${esc(String(v.type || '').toUpperCase())}</span></div>
+                        ${v.from_wallet_name ? `<div class="tp-row"><span>From</span><span>${esc(v.from_wallet_name)}</span></div>` : ''}
+                        ${v.to_wallet_name ? `<div class="tp-row"><span>To</span><span>${esc(v.to_wallet_name)}</span></div>` : ''}
+                        ${v.note ? `<div class="tp-row"><span>Note</span><span>${esc(v.note)}</span></div>` : ''}
+                        <div class="tp-sep"></div>
+                        <div class="tp-row tp-total"><span>AMOUNT</span><span>${rs(v.amount)}</span></div>
+                        <div class="tp-sep-double"></div>
+                        ${s.receipt_footer ? `<div class="tp-center">${esc(s.receipt_footer)}</div>` : ''}
+                    </div>
+                `;
+                return openPrintModal(`Voucher #W-${v.id}`, detailHtml + printHtml, () => EscPosBuilder.buildWalletVoucher(v, s), printHtml);
+            }
+
+            if (kind === 'udhaar') {
+                const isGave = v.type === 'gave';
+                const detailHtml = `
+                    <div class="voucher-box">
+                        <div class="voucher-head">
+                            <div>
+                                <span class="voucher-badge ${isGave ? 'red' : ''}">${isGave ? 'Udhaar Given Voucher' : 'Payment Received Voucher'}</span>
+                                <div style="font-size:12px;color:var(--text-muted);margin-top:4px">Voucher #U-${v.id}</div>
+                            </div>
+                            <div class="voucher-amt-big ${isGave ? 'red' : ''}">${rs(v.amount)}</div>
+                        </div>
+                        <div class="voucher-row"><span>Date &amp; Time</span><strong>${esc(EscPosBuilder.formatDateTime(v.created_at))}</strong></div>
+                        <div class="voucher-row"><span>Customer</span><strong>${esc(v.customer_name)}</strong></div>
+                        ${v.customer_phone ? `<div class="voucher-row"><span>Phone</span><strong>${esc(v.customer_phone)}</strong></div>` : ''}
+                        ${v.wallet_name ? `<div class="voucher-row"><span>Account / Wallet</span><strong>${esc(v.wallet_name)}</strong></div>` : ''}
+                        <div class="voucher-row"><span>Current Net Balance</span><strong>${rs(v.customer_balance)}</strong></div>
+                        ${v.note ? `<div class="voucher-row"><span>Note / Details</span><strong>${esc(v.note)}</strong></div>` : ''}
+                    </div>
+                `;
+                const printHtml = `
+                    <div class="thermal-paper">
+                        <div class="tp-center tp-shop">${esc(s.shop_name)}</div>
+                        <div class="tp-center">UDHAAR VOUCHER #U-${v.id}</div>
+                        <div class="tp-sep-double"></div>
+                        <div class="tp-row"><span>Date</span><span>${esc(EscPosBuilder.formatDateTime(v.created_at))}</span></div>
+                        <div class="tp-row"><span>Customer</span><span>${esc(v.customer_name)}</span></div>
+                        <div class="tp-row"><span>Type</span><span>${isGave ? 'Udhaar Given' : 'Payment Received'}</span></div>
+                        ${v.wallet_name ? `<div class="tp-row"><span>Wallet</span><span>${esc(v.wallet_name)}</span></div>` : ''}
+                        ${v.note ? `<div class="tp-row"><span>Note</span><span>${esc(v.note)}</span></div>` : ''}
+                        <div class="tp-sep"></div>
+                        <div class="tp-row tp-total"><span>AMOUNT</span><span>${rs(v.amount)}</span></div>
+                        <div class="tp-row"><span>Net Balance</span><span>${rs(v.customer_balance)}</span></div>
+                        <div class="tp-sep-double"></div>
+                        ${s.receipt_footer ? `<div class="tp-center">${esc(s.receipt_footer)}</div>` : ''}
+                    </div>
+                `;
+                return openPrintModal(`Voucher #U-${v.id}`, detailHtml + printHtml, () => EscPosBuilder.buildUdhaarVoucher(v, s), printHtml);
+            }
+        } catch (err) {
+            toast(err.message);
+        }
+    }
+
+    // ==================== PIN LOCK SCREEN ====================
+    let enteredPin = '';
+    function updatePinDots() {
+        const dots = document.querySelectorAll('#pin-dots .pin-dot');
+        dots.forEach((d, idx) => d.classList.toggle('filled', idx < enteredPin.length));
+    }
+
+    async function submitPinAttempt() {
+        if (enteredPin.length < 4) return;
+        try {
+            const res = await api('verify_pin', { method: 'POST', body: { pin: enteredPin } });
+            if (res.valid) {
+                state.pinUnlocked = true;
+                enteredPin = '';
+                updatePinDots();
+                document.getElementById('pin-error-msg').textContent = '';
+                document.getElementById('pin-lock-screen').classList.add('hidden');
+                if (window.__pendingSharedFile) {
+                    const f = window.__pendingSharedFile;
+                    window.__pendingSharedFile = null;
+                    showSharedFileModal(f);
+                }
+            } else {
+                enteredPin = '';
+                updatePinDots();
+                const dotsWrap = document.getElementById('pin-dots');
+                dotsWrap.classList.remove('shake');
+                void dotsWrap.offsetWidth;
+                dotsWrap.classList.add('shake');
+                document.getElementById('pin-error-msg').textContent = 'Incorrect PIN. Please try again.';
+            }
+        } catch (err) {
+            toast(err.message);
+        }
+    }
+
+    function showPinLockScreen() {
+        enteredPin = '';
+        updatePinDots();
+        document.getElementById('pin-error-msg').textContent = '';
+        const hintEl = document.getElementById('pin-default-hint');
+        if (hintEl) hintEl.classList.toggle('hidden', !state.settings.is_default_pin);
+        document.getElementById('pin-lock-screen').classList.remove('hidden');
+    }
+
+    document.querySelectorAll('#pin-lock-screen .pin-key').forEach(btn => {
+        btn.onclick = () => {
+            const digit = btn.dataset.digit;
+            const fn = btn.dataset.fn;
+            document.getElementById('pin-error-msg').textContent = '';
+            if (fn === 'clear') {
+                enteredPin = '';
+            } else if (fn === 'back') {
+                enteredPin = enteredPin.slice(0, -1);
+            } else if (digit !== undefined && enteredPin.length < 6) {
+                enteredPin += digit;
+            }
+            updatePinDots();
+            if (enteredPin.length === 4 && state.settings.is_default_pin) {
+                submitPinAttempt();
+            }
+        };
+    });
+    document.getElementById('pin-unlock-btn').onclick = submitPinAttempt;
+
+    // ==================== ANDROID GALLERY / PDF SHARE HANDLER ====================
+    function showSharedFileModal(payload) {
+        if (!payload || !payload.url) return;
+        if (payload.isPdf) {
+            openModal('Shared PDF Ready to Print', `
+                <iframe src="${esc(payload.url)}" style="width:100%;height:320px;border:1px solid var(--border);border-radius:10px;margin-bottom:12px"></iframe>
+                <button class="btn btn-primary btn-lg" id="shared-pdf-go">Print PDF</button>
+            `);
+            document.getElementById('shared-pdf-go').onclick = () => {
+                closeModal();
+                if (window.RaseedAndroid && window.RaseedAndroid.printWebView) window.RaseedAndroid.printWebView();
+                else window.print();
+            };
+            return;
+        }
+
+        const printHtml = `<div class="thermal-paper"><img src="${esc(payload.url)}" style="width:100%;filter:grayscale(1) contrast(1.4)"></div>`;
+        openModal('Shared Receipt Picture', `
+            <div style="text-align:center;margin-bottom:12px">
+                <img src="${esc(payload.url)}" style="max-height:240px;max-width:100%;border-radius:10px;border:1px solid var(--border)">
+            </div>
+            <div class="bank-btn-grid-2" style="margin-top:0">
+                <button class="btn btn-primary" id="shared-direct-print">Direct Print Picture</button>
+                <button class="btn btn-outline" id="shared-fill-receipt">Save as Bank Receipt</button>
+            </div>
+        `);
+        document.getElementById('shared-direct-print').onclick = () => {
+            $printArea.innerHTML = printHtml;
+            closeModal();
+            if (window.RaseedAndroid && window.RaseedAndroid.printWebView) window.RaseedAndroid.printWebView();
+            else window.print();
+        };
+        document.getElementById('shared-fill-receipt').onclick = () => {
+            closeModal();
+            renderTypeReceipt({ bank_name: 'JazzCash / Bank' });
+            state.subview = 'type_receipt';
+            updateTopBar();
+        };
+    }
+
+    window.handleAndroidSharedFile = function (payload) {
+        if (Number(state.settings.pin_enabled) === 1 && !state.pinUnlocked) {
+            window.__pendingSharedFile = payload;
+            return;
+        }
+        showSharedFileModal(payload);
+    };
+
     // Boot
     (async function boot() {
         try {
             await api('bootstrap');
             render();
+            if (Number(state.settings.pin_enabled) === 1 && !state.pinUnlocked) {
+                showPinLockScreen();
+            } else if (window.__pendingSharedFile) {
+                const f = window.__pendingSharedFile;
+                window.__pendingSharedFile = null;
+                showSharedFileModal(f);
+            }
         } catch (err) {
             toast('Error loading app: ' + err.message);
         } finally {
