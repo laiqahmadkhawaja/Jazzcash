@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#134632">
     <title>Raseed Khata</title>
     <link rel="stylesheet" href="assets/vendor/fonts/fonts.css">
-    <link rel="stylesheet" href="assets/css/app.css">
+    <link rel="stylesheet" href="assets/css/app.css?v=6">
 </head>
 <body>
     <!-- Branded Splash / Loading Overlay -->
@@ -58,6 +58,9 @@
                 <button type="button" class="pin-key pin-key-fn" data-fn="back">⌫</button>
             </div>
             <button type="button" id="pin-unlock-btn" class="btn btn-gold pin-unlock-btn">Unlock</button>
+            <button type="button" id="pin-bio-btn" class="btn btn-outline hidden" style="margin-top:10px;width:100%;color:#fff;border-color:rgba(255,255,255,0.35);">
+                &#128275; Fingerprint Unlock
+            </button>
         </div>
     </div>
 
@@ -78,6 +81,14 @@
             <h1 id="top-title" class="top-title">RMG Communication</h1>
             <button id="top-action-btn" class="top-action-btn hidden" aria-label="Action"></button>
         </header>
+
+        <div id="top-progress-bar" class="hidden"><div class="tpb-fill"></div></div>
+        <div id="ptr-indicator" aria-hidden="true">
+            <span class="ptr-spinner">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M19 12l-7 7-7-7"/></svg>
+            </span>
+            <span id="ptr-text">Pull to refresh</span>
+        </div>
 
         <!-- Main Dynamic Content -->
         <main id="app-view" class="app-view"></main>
@@ -144,7 +155,7 @@
     <input type="file" id="hidden-picture-input" accept="image/*" class="sr-file-input">
     <input type="file" id="hidden-pdf-input" accept="application/pdf,.pdf" class="sr-file-input">
 
-    <script src="assets/js/escpos.js?v=5"></script>
-    <script src="assets/js/app.js?v=5"></script>
+    <script src="assets/js/escpos.js?v=6"></script>
+    <script src="assets/js/app.js?v=6"></script>
 </body>
 </html>

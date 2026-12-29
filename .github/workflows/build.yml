@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -134,6 +136,29 @@ jobs:
           chmod +x "${GITHUB_WORKSPACE}/android/app/src/main/jniLibs/arm64-v8a/libphp_cli.so"
           ls -lh "${GITHUB_WORKSPACE}/android/app/src/main/jniLibs/arm64-v8a/libphp_cli.so"
 
+      - name: Resolve Android versionCode (Auto-Bump on android/ Changes)
+        run: |
+          GRADLE_VER=$(grep -oE 'versionCode [0-9]+' android/app/build.gradle | head -n1 | awk '{print $2}')
+          GRADLE_VER=${GRADLE_VER:-1}
+          PUBLISHED_VER=$(curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/version.json" 2>/dev/null | grep -oE '"versionCode"\s*:\s*[0-9]+' | grep -oE '[0-9]+' || echo "0")
+          PUBLISHED_VER=${PUBLISHED_VER:-0}
+          ANDROID_CHANGED=""
+          if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            ANDROID_CHANGED=$(git diff --name-only HEAD~1 HEAD -- android/ || true)
+          fi
+          FINAL_VER=$GRADLE_VER
+          if [ "$PUBLISHED_VER" -gt "$FINAL_VER" ]; then
+            FINAL_VER=$PUBLISHED_VER
+          fi
+          if [ -n "$ANDROID_CHANGED" ] && [ "$GRADLE_VER" -le "$PUBLISHED_VER" ]; then
+            FINAL_VER=$((PUBLISHED_VER + 1))
+            echo "Native android/ change detected: auto-bumping versionCode $PUBLISHED_VER -> $FINAL_VER"
+          else
+            echo "Using versionCode=$FINAL_VER (published=$PUBLISHED_VER, gradle=$GRADLE_VER)"
+          fi
+          sed -i -E "s/versionCode .*/versionCode ${FINAL_VER}/" android/app/build.gradle
+          echo "FINAL_VER=${FINAL_VER}" >> "$GITHUB_ENV"
+
       - name: Package Raseed Khata PHP & Offline Assets into Android assets/www
         run: |
           mkdir -p android/app/src/main/assets/www
@@ -145,7 +170,7 @@ jobs:
             --exclude='database/*.db*' \
             --exclude='*.log' \
             ./ android/app/src/main/assets/www/
-          echo '{"commit":"'"${GITHUB_SHA}"'","versionCode":'"${GITHUB_RUN_NUMBER:-1}"'}' > version.json
+          echo '{"commit":"'"${GITHUB_SHA}"'","versionCode":'"${FINAL_VER:-1}"'}' > version.json
           cp version.json android/app/src/main/assets/www/ota_version.json
           (cd android/app/src/main/assets/www && zip -r "${GITHUB_WORKSPACE}/www-update.zip" .)
 

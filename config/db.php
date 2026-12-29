@@ -68,6 +68,9 @@ function ensure_raseed_migrations(PDO $pdo): void
     if (!in_array('local_print_url', $shopCols, true)) {
         $pdo->exec("ALTER TABLE shop_settings ADD COLUMN local_print_url TEXT NOT NULL DEFAULT ''");
     }
+    if (!in_array('biometric_enabled', $shopCols, true)) {
+        $pdo->exec("ALTER TABLE shop_settings ADD COLUMN biometric_enabled INTEGER NOT NULL DEFAULT 1");
+    }
 
     $walletCols = $cols('wallets');
     if (!in_array('account_number', $walletCols, true)) {

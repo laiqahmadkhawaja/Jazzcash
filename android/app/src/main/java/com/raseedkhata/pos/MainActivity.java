@@ -30,6 +30,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
 import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
@@ -50,7 +51,10 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
@@ -96,6 +100,8 @@ public class MainActivity extends AppCompatActivity {
     private static final String OTA_APK_URL = "https://github.com/laiqahmadkhawaja/Jazzcash/releases/download/latest/app-release.apk";
 
     private WebView webView;
+    private int bioFailCount = 0;
+    private static final int MAX_BIO_FAILS = 5;
     private LinearLayout loadingLayout;
     private TextView loadingText;
     private Process phpProcess;
@@ -213,6 +219,30 @@ public class MainActivity extends AppCompatActivity {
                     intent.setType("*/*");
                 }
                 fileChooserLauncher.launch(Intent.createChooser(intent, "Select File"));
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                boolean isDelete = message != null && message.toLowerCase().contains("delete");
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(isDelete ? "Confirm Delete" : getString(R.string.app_name))
+                        .setMessage(message)
+                        .setPositiveButton(isDelete ? "Delete" : "Confirm", (d, w) -> result.confirm())
+                        .setNegativeButton("Cancel", (d, w) -> result.cancel())
+                        .setOnCancelListener(d -> result.cancel())
+                        .show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(getString(R.string.app_name))
+                        .setMessage(message)
+                        .setPositiveButton("OK", (d, w) -> result.confirm())
+                        .setOnCancelListener(d -> result.cancel())
+                        .show();
                 return true;
             }
         });
@@ -617,7 +647,84 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void notifyBiometricResult(boolean ok, String message) {
+        runOnUiThread(() -> {
+            if (webView != null) {
+                String js = "if(window.onAndroidBiometricResult){window.onAndroidBiometricResult("
+                        + (ok ? "true" : "false") + "," + JSONObject.quote(message != null ? message : "") + ");}";
+                webView.evaluateJavascript(js, null);
+            }
+        });
+    }
+
     public class AndroidBridge {
+        @JavascriptInterface
+        public boolean canUseBiometric() {
+            int res = BiometricManager.from(MainActivity.this).canAuthenticate(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG
+                            | BiometricManager.Authenticators.BIOMETRIC_WEAK
+            );
+            return res == BiometricManager.BIOMETRIC_SUCCESS;
+        }
+
+        @JavascriptInterface
+        public int getBiometricFailCount() {
+            return bioFailCount;
+        }
+
+        @JavascriptInterface
+        public void resetBiometricFailCount() {
+            bioFailCount = 0;
+        }
+
+        @JavascriptInterface
+        public void promptBiometricUnlock() {
+            runOnUiThread(() -> {
+                if (bioFailCount >= MAX_BIO_FAILS) {
+                    notifyBiometricResult(false, "Fingerprint disabled after 5 failed tries. Use PIN.");
+                    return;
+                }
+                if (!canUseBiometric()) {
+                    notifyBiometricResult(false, "Biometric not available");
+                    return;
+                }
+                final BiometricPrompt[] promptHolder = new BiometricPrompt[1];
+                BiometricPrompt prompt = new BiometricPrompt(
+                        MainActivity.this,
+                        ContextCompat.getMainExecutor(MainActivity.this),
+                        new BiometricPrompt.AuthenticationCallback() {
+                            @Override
+                            public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                                bioFailCount = 0;
+                                notifyBiometricResult(true, "");
+                            }
+
+                            @Override
+                            public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                                notifyBiometricResult(false, errString.toString());
+                            }
+
+                            @Override
+                            public void onAuthenticationFailed() {
+                                bioFailCount++;
+                                if (bioFailCount >= MAX_BIO_FAILS) {
+                                    if (promptHolder[0] != null) {
+                                        promptHolder[0].cancelAuthentication();
+                                    }
+                                    notifyBiometricResult(false, "Fingerprint disabled after 5 failed tries. Use PIN.");
+                                }
+                            }
+                        }
+                );
+                promptHolder[0] = prompt;
+                BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                        .setTitle("Unlock " + getString(R.string.app_name))
+                        .setSubtitle("Use your fingerprint or cancel to enter PIN")
+                        .setNegativeButtonText("Use PIN")
+                        .build();
+                prompt.authenticate(info);
+            });
+        }
         @JavascriptInterface
         public String getPairedPrinters() {
             JSONArray arr = new JSONArray();

@@ -856,6 +856,10 @@ try {
                 $params[] = trim((string)$in[$col]);
             }
         }
+        if (array_key_exists('biometric_enabled', $in)) {
+            $fields[] = "biometric_enabled = ?";
+            $params[] = ((int)$in['biometric_enabled']) ? 1 : 0;
+        }
         if (isset($in['next_bill_number'])) {
             $fields[] = "next_bill_number = ?";
             $params[] = max(1, (int)$in['next_bill_number']);

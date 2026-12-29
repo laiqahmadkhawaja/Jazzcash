@@ -26,7 +26,11 @@
         activeWallet: null,
         activeWalletEntries: [],
         pinUnlocked: false,
+        pendingRequests: 0,
+        navDir: 'enter',
     };
+
+    const TAB_ORDER = { home: 0, register: 1, wallets: 2, reports: 3, more: 4 };
 
     const $view = document.getElementById('app-view');
     const $topTitle = document.getElementById('top-title');
@@ -58,6 +62,21 @@
         toast._t = setTimeout(() => el.classList.add('hidden'), 2600);
     }
 
+    function setLoading(isLoading) {
+        state.pendingRequests = Math.max(0, state.pendingRequests + (isLoading ? 1 : -1));
+        const bar = document.getElementById('top-progress-bar');
+        if (bar) bar.classList.toggle('hidden', state.pendingRequests === 0);
+    }
+
+    function skeletonListHtml(count = 3) {
+        return Array.from({ length: count }, () => `
+            <div class="skeleton-card">
+                <div class="skeleton-line w-60"></div>
+                <div class="skeleton-line w-40"></div>
+            </div>
+        `).join('');
+    }
+
     async function api(action, opts = {}) {
         const method = opts.method || 'GET';
         const url = `api.php?action=${encodeURIComponent(action)}` + (opts.query ? '&' + opts.query : '');
@@ -66,10 +85,16 @@
             fetchOpts.headers['Content-Type'] = 'application/json';
             fetchOpts.body = JSON.stringify(opts.body);
         }
-        const res = await fetch(url, fetchOpts);
-        const data = await res.json();
-        if (!data.ok) {
-            throw new Error(data.error || 'Request failed');
+        setLoading(true);
+        let data;
+        try {
+            const res = await fetch(url, fetchOpts);
+            data = await res.json();
+            if (!data.ok) {
+                throw new Error(data.error || 'Request failed');
+            }
+        } finally {
+            setLoading(false);
         }
         if (data.settings) state.settings = data.settings;
         if (data.stats) state.stats = data.stats;
@@ -98,8 +123,13 @@
     }
 
     function closeModal() {
-        $modalOverlay.classList.add('hidden');
-        $modalSheet.innerHTML = '';
+        if ($modalOverlay.classList.contains('hidden') || $modalOverlay.classList.contains('closing')) return;
+        $modalOverlay.classList.add('closing');
+        setTimeout(() => {
+            $modalOverlay.classList.remove('closing');
+            $modalOverlay.classList.add('hidden');
+            $modalSheet.innerHTML = '';
+        }, 175);
     }
 
     $modalOverlay.addEventListener('click', (e) => {
@@ -110,6 +140,21 @@
 
     // Navigation
     function setRoute(tab, subview = null, pushHistory = true) {
+        const prevTab = state.tab;
+        const prevSub = state.subview;
+        if (!pushHistory) {
+            state.navDir = 'prev';
+        } else if (subview && !prevSub) {
+            state.navDir = 'next';
+        } else if (!subview && prevSub) {
+            state.navDir = 'prev';
+        } else if ((TAB_ORDER[tab] ?? 0) > (TAB_ORDER[prevTab] ?? 0)) {
+            state.navDir = 'next';
+        } else if ((TAB_ORDER[tab] ?? 0) < (TAB_ORDER[prevTab] ?? 0)) {
+            state.navDir = 'prev';
+        } else {
+            state.navDir = 'enter';
+        }
         state.tab = tab;
         state.subview = subview;
         if (pushHistory) {
@@ -196,6 +241,11 @@
 
     function render() {
         updateTopBar();
+        $view.classList.remove('view-enter', 'view-slide-next', 'view-slide-prev');
+        void $view.offsetWidth;
+        const animCls = state.navDir === 'next' ? 'view-slide-next' : (state.navDir === 'prev' ? 'view-slide-prev' : 'view-enter');
+        $view.classList.add(animCls);
+        state.navDir = 'enter';
         if (state.subview === 'quick_bill') return renderQuickBill();
         if (state.subview === 'udhaar') return renderUdhaar();
         if (state.subview === 'customer_ledger') return renderCustomerLedger();
@@ -1365,6 +1415,12 @@
                     <button class="btn btn-outline" id="btn-toggle-pin">${pinOn ? 'Disable PIN' : 'Enable PIN'}</button>
                 </div>
                 ${pinOn ? `<button class="btn btn-soft btn-lg" id="btn-lock-now" style="margin-top:8px">Lock App Now</button>` : ''}
+                ${canUseBiometric() ? `
+                    <label style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:13px;font-weight:600">
+                        <span>Fingerprint Unlock</span>
+                        <input type="checkbox" id="chk-bio-enabled" ${s.biometric_enabled === undefined || Number(s.biometric_enabled) === 1 ? 'checked' : ''} style="width:18px;height:18px">
+                    </label>
+                ` : ''}
             </div>
 
             <div class="card-box">
@@ -1455,7 +1511,15 @@
         if (lockBtn) {
             lockBtn.onclick = () => {
                 state.pinUnlocked = false;
-                showPinLockScreen();
+                showPinLockScreen(false);
+            };
+        }
+
+        const bioChk = document.getElementById('chk-bio-enabled');
+        if (bioChk) {
+            bioChk.onchange = async () => {
+                await api('update_settings', { method: 'POST', body: { biometric_enabled: bioChk.checked ? 1 : 0 } });
+                toast(bioChk.checked ? 'Fingerprint unlock enabled' : 'Fingerprint unlock disabled');
             };
         }
 
@@ -2274,6 +2338,7 @@
                 state.pinUnlocked = true;
                 enteredPin = '';
                 updatePinDots();
+                try { window.RaseedAndroid?.resetBiometricFailCount?.(); } catch (_) {}
                 document.getElementById('pin-error-msg').textContent = '';
                 document.getElementById('pin-lock-screen').classList.add('hidden');
                 if (window.__pendingSharedFile) {
@@ -2295,14 +2360,86 @@
         }
     }
 
-    function showPinLockScreen() {
+    function canUseBiometric() {
+        try {
+            return Boolean(
+                window.RaseedAndroid &&
+                typeof window.RaseedAndroid.canUseBiometric === 'function' &&
+                window.RaseedAndroid.canUseBiometric()
+            );
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function getBioFailCount() {
+        try {
+            if (window.RaseedAndroid && typeof window.RaseedAndroid.getBiometricFailCount === 'function') {
+                return Number(window.RaseedAndroid.getBiometricFailCount() || 0);
+            }
+        } catch (_) {}
+        return 0;
+    }
+
+    function isBioEnabled() {
+        const val = state.settings?.biometric_enabled;
+        return (val === undefined || val === '' || Number(val) === 1) && canUseBiometric() && getBioFailCount() < 5;
+    }
+
+    function triggerBiometricUnlock() {
+        if (getBioFailCount() >= 5) {
+            const bioBtn = document.getElementById('pin-bio-btn');
+            if (bioBtn) bioBtn.classList.add('hidden');
+            toast('Fingerprint disabled after 5 failed tries. Use PIN.');
+            return;
+        }
+        if (window.RaseedAndroid && typeof window.RaseedAndroid.promptBiometricUnlock === 'function') {
+            window.RaseedAndroid.promptBiometricUnlock();
+        }
+    }
+
+    window.onAndroidBiometricResult = function (ok, msg) {
+        if (ok) {
+            state.pinUnlocked = true;
+            enteredPin = '';
+            updatePinDots();
+            document.getElementById('pin-error-msg').textContent = '';
+            document.getElementById('pin-lock-screen').classList.add('hidden');
+            if (window.__pendingSharedFile) {
+                const f = window.__pendingSharedFile;
+                window.__pendingSharedFile = null;
+                showSharedFileModal(f);
+            }
+        } else {
+            if (getBioFailCount() >= 5 || /5 failed|lockout|too many/i.test(msg || '')) {
+                const bioBtn = document.getElementById('pin-bio-btn');
+                if (bioBtn) bioBtn.classList.add('hidden');
+                toast('Fingerprint disabled after 5 failed tries. Use PIN.');
+            } else if (msg && !/use pin|cancel/i.test(msg)) {
+                toast(msg);
+            }
+        }
+    };
+
+    function showPinLockScreen(autoPromptBio = false) {
         enteredPin = '';
         updatePinDots();
         document.getElementById('pin-error-msg').textContent = '';
         const hintEl = document.getElementById('pin-default-hint');
         if (hintEl) hintEl.classList.toggle('hidden', !state.settings.is_default_pin);
+        const bioEnabled = isBioEnabled();
+        const bioBtn = document.getElementById('pin-bio-btn');
+        if (bioBtn) bioBtn.classList.toggle('hidden', !bioEnabled);
         document.getElementById('pin-lock-screen').classList.remove('hidden');
+        if (autoPromptBio && bioEnabled) {
+            triggerBiometricUnlock();
+        } else if (getBioFailCount() >= 5 && canUseBiometric()) {
+            toast('Fingerprint disabled after 5 failed tries. Use PIN.');
+        }
     }
+
+    const bioUnlockBtn = document.getElementById('pin-bio-btn');
+    if (bioUnlockBtn) bioUnlockBtn.onclick = triggerBiometricUnlock;
 
     document.querySelectorAll('#pin-lock-screen .pin-key').forEach(btn => {
         btn.onclick = () => {
@@ -2354,13 +2491,77 @@
         showSharedFileModal(payload);
     };
 
+    async function refreshCurrentPage() {
+        await api('bootstrap');
+        render();
+    }
+
+    function initPullToRefresh() {
+        const shell = document.querySelector('.app-shell');
+        const ptr = document.getElementById('ptr-indicator');
+        const ptrText = document.getElementById('ptr-text');
+        if (!shell || !ptr) return;
+
+        let startY = 0;
+        let pulling = false;
+        let pullDist = 0;
+
+        shell.addEventListener('touchstart', (e) => {
+            if (window.scrollY > 2) return;
+            const pinEl = document.getElementById('pin-lock-screen');
+            if ((pinEl && !pinEl.classList.contains('hidden')) || !$modalOverlay.classList.contains('hidden')) return;
+            startY = e.touches[0].clientY;
+            pulling = true;
+            pullDist = 0;
+            ptr.classList.add('ptr-pulling');
+        }, { passive: true });
+
+        shell.addEventListener('touchmove', (e) => {
+            if (!pulling) return;
+            const dy = e.touches[0].clientY - startY;
+            if (dy <= 0 || window.scrollY > 2) {
+                pullDist = 0;
+                ptr.style.height = '0px';
+                ptr.style.opacity = '0';
+                return;
+            }
+            pullDist = Math.min(90, dy * 0.5);
+            ptr.style.height = pullDist + 'px';
+            ptr.style.opacity = String(Math.min(1, pullDist / 50));
+            const ready = pullDist >= 66;
+            ptr.classList.toggle('ptr-ready', ready);
+            if (ptrText) ptrText.textContent = ready ? 'Release to refresh' : 'Pull to refresh';
+        }, { passive: true });
+
+        shell.addEventListener('touchend', async () => {
+            if (!pulling) return;
+            pulling = false;
+            ptr.classList.remove('ptr-pulling');
+            if (pullDist >= 66) {
+                ptr.classList.remove('ptr-ready');
+                ptr.classList.add('ptr-refreshing');
+                ptr.style.height = '44px';
+                ptr.style.opacity = '1';
+                if (ptrText) ptrText.textContent = 'Refreshing...';
+                try {
+                    await refreshCurrentPage();
+                } catch (_) {}
+                ptr.classList.remove('ptr-refreshing');
+            }
+            ptr.style.height = '0px';
+            ptr.style.opacity = '0';
+            if (ptrText) ptrText.textContent = 'Pull to refresh';
+        }, { passive: true });
+    }
+
     // Boot
     (async function boot() {
+        initPullToRefresh();
         try {
             await api('bootstrap');
             render();
             if (Number(state.settings.pin_enabled) === 1 && !state.pinUnlocked) {
-                showPinLockScreen();
+                showPinLockScreen(true);
             } else if (window.__pendingSharedFile) {
                 const f = window.__pendingSharedFile;
                 window.__pendingSharedFile = null;
