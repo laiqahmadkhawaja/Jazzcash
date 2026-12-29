@@ -53,6 +53,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -92,6 +93,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String BASE_URL = "http://127.0.0.1:" + PORT + "/";
     private static final String OTA_VERSION_URL = "https://github.com/laiqahmadkhawaja/Jazzcash/releases/download/latest/version.json";
     private static final String OTA_ZIP_URL = "https://github.com/laiqahmadkhawaja/Jazzcash/releases/download/latest/www-update.zip";
+    private static final String OTA_APK_URL = "https://github.com/laiqahmadkhawaja/Jazzcash/releases/download/latest/app-debug.apk";
 
     private WebView webView;
     private LinearLayout loadingLayout;
@@ -504,6 +506,23 @@ public class MainActivity extends AppCompatActivity {
             conn.disconnect();
 
             JSONObject remoteObj = new JSONObject(remoteJson);
+            long remoteVersionCode = remoteObj.optLong("versionCode", 0);
+            long currentVersionCode = 1;
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    currentVersionCode = getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
+                } else {
+                    currentVersionCode = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+                }
+            } catch (PackageManager.NameNotFoundException ignored) {}
+
+            SharedPreferences prefs = getSharedPreferences("raseed_khata_prefs", MODE_PRIVATE);
+            long lastPromptedApk = prefs.getLong("prompted_apk_version", -1);
+            if (remoteVersionCode > currentVersionCode && remoteVersionCode != lastPromptedApk) {
+                prefs.edit().putLong("prompted_apk_version", remoteVersionCode).apply();
+                downloadAndPromptApkUpdate(remoteVersionCode);
+            }
+
             String remoteCommit = remoteObj.optString("commit", "");
             if (remoteCommit.isEmpty() || remoteCommit.equals(localCommit)) {
                 return;
@@ -549,6 +568,42 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception e) {
             appendLog("OTA skipped (offline or unavailable): " + e.getMessage());
         }
+    }
+
+    private void downloadAndPromptApkUpdate(long remoteVersionCode) {
+        new Thread(() -> {
+            try {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Downloading new app update (v" + remoteVersionCode + ")...", Toast.LENGTH_SHORT).show());
+                HttpURLConnection apkConn = (HttpURLConnection) new URL(OTA_APK_URL).openConnection();
+                apkConn.setConnectTimeout(8000);
+                apkConn.setReadTimeout(60000);
+                apkConn.setInstanceFollowRedirects(true);
+                if (apkConn.getResponseCode() != 200) {
+                    apkConn.disconnect();
+                    return;
+                }
+                File apkFile = new File(getCacheDir(), "update.apk");
+                try (InputStream in = new BufferedInputStream(apkConn.getInputStream());
+                     FileOutputStream out = new FileOutputStream(apkFile)) {
+                    copyStream(in, out);
+                }
+                apkConn.disconnect();
+
+                runOnUiThread(() -> {
+                    try {
+                        Uri apkUri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".fileprovider", apkFile);
+                        Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                        installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                        installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(installIntent);
+                    } catch (Exception e) {
+                        appendLog("APK install prompt error: " + e.getMessage());
+                    }
+                });
+            } catch (Exception e) {
+                appendLog("APK update download failed: " + e.getMessage());
+            }
+        }).start();
     }
 
     public class AndroidBridge {

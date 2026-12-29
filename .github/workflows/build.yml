@@ -145,7 +145,7 @@ jobs:
             --exclude='database/*.db*' \
             --exclude='*.log' \
             ./ android/app/src/main/assets/www/
-          echo '{"commit":"'"${GITHUB_SHA}"'"}' > version.json
+          echo '{"commit":"'"${GITHUB_SHA}"'","versionCode":'"${GITHUB_RUN_NUMBER:-1}"'}' > version.json
           cp version.json android/app/src/main/assets/www/ota_version.json
           (cd android/app/src/main/assets/www && zip -r "${GITHUB_WORKSPACE}/www-update.zip" .)
 
