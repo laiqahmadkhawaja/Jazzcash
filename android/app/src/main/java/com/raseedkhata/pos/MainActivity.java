@@ -785,8 +785,16 @@ public class MainActivity extends AppCompatActivity {
 
     private void restoreExternalBackupIfNeeded(File dbFile) {
         try {
-            if (dbFile.exists() && dbFile.length() > 0) return;
-            if (!hasExternalBackupPermission()) return;
+            SharedPreferences prefs = getSharedPreferences("raseed_khata_prefs", MODE_PRIVATE);
+            if (dbFile.exists() && dbFile.length() > 0) {
+                prefs.edit().putBoolean("needs_ext_restore_check", false).apply();
+                return;
+            }
+            if (!hasExternalBackupPermission()) {
+                prefs.edit().putBoolean("needs_ext_restore_check", true).apply();
+                return;
+            }
+            prefs.edit().putBoolean("needs_ext_restore_check", false).apply();
             File extBackup = getExternalBackupFile();
             if (!extBackup.exists() || extBackup.length() < 100) return;
             try (InputStream in = new FileInputStream(extBackup);
@@ -802,6 +810,8 @@ public class MainActivity extends AppCompatActivity {
 
     private synchronized void syncExternalBackup() {
         try {
+            SharedPreferences prefs = getSharedPreferences("raseed_khata_prefs", MODE_PRIVATE);
+            if (prefs.getBoolean("needs_ext_restore_check", false)) return;
             if (!hasExternalBackupPermission()) return;
             checkpointDatabase();
             File dbFile = new File(getFilesDir(), "raseed_khata.db");
@@ -1018,6 +1028,36 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        SharedPreferences prefs = getSharedPreferences("raseed_khata_prefs", MODE_PRIVATE);
+        if (prefs.getBoolean("needs_ext_restore_check", false) && hasExternalBackupPermission()) {
+            prefs.edit().putBoolean("needs_ext_restore_check", false).apply();
+            new Thread(() -> {
+                try {
+                    File extBackup = getExternalBackupFile();
+                    if (extBackup.exists() && extBackup.length() >= 100) {
+                        checkpointDatabase();
+                        File dbFile = new File(getFilesDir(), "raseed_khata.db");
+                        new File(getFilesDir(), "raseed_khata.db-wal").delete();
+                        new File(getFilesDir(), "raseed_khata.db-shm").delete();
+                        try (InputStream in = new FileInputStream(extBackup);
+                             OutputStream out = new FileOutputStream(dbFile)) {
+                            copyStream(in, out);
+                        }
+                        runOnUiThread(() -> {
+                            Toast.makeText(MainActivity.this, "Previous database restored automatically!", Toast.LENGTH_LONG).show();
+                            if (webView != null) webView.reload();
+                        });
+                    }
+                } catch (Exception e) {
+                    appendLog("Delayed auto-restore error: " + e.getMessage());
+                }
+            }).start();
+        }
     }
 
     @Override
