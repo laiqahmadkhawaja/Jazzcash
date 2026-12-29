@@ -91,6 +91,7 @@ function init_raseed_database(PDO $pdo): void
             from_wallet_id INTEGER DEFAULT NULL,
             to_wallet_id INTEGER DEFAULT NULL,
             type TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'General',
             amount REAL NOT NULL DEFAULT 0,
             note TEXT DEFAULT '',
             created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
@@ -117,6 +118,7 @@ function init_raseed_database(PDO $pdo): void
             moved_total REAL NOT NULL DEFAULT 0,
             receipts_count INTEGER NOT NULL DEFAULT 0,
             actual_cash REAL DEFAULT NULL,
+            variance_total REAL NOT NULL DEFAULT 0,
             note TEXT DEFAULT '',
             balances_json TEXT DEFAULT '{}',
             closed_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))

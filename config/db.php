@@ -79,6 +79,16 @@ function ensure_raseed_migrations(PDO $pdo): void
         $pdo->exec("ALTER TABLE preset_items ADD COLUMN category TEXT NOT NULL DEFAULT 'General'");
     }
 
+    $wtCols = $cols('wallet_transactions');
+    if (!in_array('category', $wtCols, true)) {
+        $pdo->exec("ALTER TABLE wallet_transactions ADD COLUMN category TEXT NOT NULL DEFAULT 'General'");
+    }
+
+    $dcCols = $cols('daily_closings');
+    if (!in_array('variance_total', $dcCols, true)) {
+        $pdo->exec("ALTER TABLE daily_closings ADD COLUMN variance_total REAL NOT NULL DEFAULT 0");
+    }
+
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS categories (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

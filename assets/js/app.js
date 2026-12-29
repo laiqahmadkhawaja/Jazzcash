@@ -718,7 +718,7 @@
         const entriesHtml = state.activeCustomerEntries.length ? state.activeCustomerEntries.map(e => `
             <div class="list-card" data-kind="udhaar" data-id="${e.id}">
                 <div>
-                    <div class="list-title">${e.type === 'gave' ? 'Gave Udhaar' : 'Received Payment'}</div>
+                    <div class="list-title">${e.type === 'gave' ? 'Gave Udhaar' : 'Received Payment'} · ${esc(e.wallet_name || 'Credit Only')}</div>
                     <div class="list-sub">${esc(e.note || '')} · ${esc(e.created_at)}</div>
                 </div>
                 <div class="list-amt ${e.type === 'gave' ? 'amt-red' : 'amt-green'}">
@@ -732,10 +732,11 @@
                 <div class="udhaar-banner-label">${esc(c.phone || 'Customer Balance')}</div>
                 <div class="udhaar-banner-amt">${rs(c.balance)}</div>
             </section>
-            <div class="bank-btn-grid-2" style="margin-bottom:14px;margin-top:0">
+            <div class="bank-btn-grid-2" style="margin-bottom:10px;margin-top:0">
                 <button class="btn btn-maroon" id="btn-gave-udhaar">+ Give Udhaar</button>
                 <button class="btn btn-primary" id="btn-got-payment">Receive Payment</button>
             </div>
+            ${Number(c.balance) > 0 && c.phone ? `<button class="btn btn-whatsapp btn-lg" id="btn-wa-reminder" style="margin-bottom:14px;padding:10px 14px;font-size:13.5px">Send WhatsApp Payment Reminder</button>` : ''}
             <div class="section-head">
                 <span class="section-title">Ledger History</span>
                 <button class="btn btn-soft" id="btn-print-ledger" style="padding:6px 12px;font-size:12px">Print Ledger</button>
@@ -744,11 +745,17 @@
         `;
 
         const openEntryModal = (type) => {
-            const walletOpts = state.wallets.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+            const walletOpts = state.wallets.map(w => `<option value="${w.id}">${esc(w.name)} (${rs(w.balance)})</option>`).join('');
             openModal(type === 'gave' ? 'Give Udhaar' : 'Receive Payment', `
                 <div class="field"><label>Amount (Rs)</label><input id="ue-amt" type="number" class="input" placeholder="500" min="1"></div>
-                ${type === 'got' ? `<div class="field"><label>Deposit into Wallet</label><select id="ue-wallet" class="input">${walletOpts}</select></div>` : ''}
-                <div class="field"><label>Note (Optional)</label><input id="ue-note" class="input" placeholder="e.g. Cash received"></div>
+                <div class="field">
+                    <label>${type === 'gave' ? 'Source Account (Where money/load is given from)' : 'Deposit into Account'}</label>
+                    <select id="ue-wallet" class="input">
+                        ${type === 'gave' ? '<option value="">Credit Only / Goods (No Wallet Deduction)</option>' : ''}
+                        ${walletOpts}
+                    </select>
+                </div>
+                <div class="field"><label>Note (Optional)</label><input id="ue-note" class="input" placeholder="e.g. ${type === 'gave' ? 'Cash udhaar / Mobile load' : 'Cash received'}"></div>
                 <button class="btn ${type === 'gave' ? 'btn-maroon' : 'btn-primary'} btn-lg" id="ue-save">Save Entry</button>
             `);
             document.getElementById('ue-save').onclick = async () => {
@@ -756,17 +763,31 @@
                 const note = document.getElementById('ue-note').value.trim();
                 const walletEl = document.getElementById('ue-wallet');
                 if (amount <= 0) return toast('Enter valid amount');
-                const res = await api('add_udhaar_entry', {
-                    method: 'POST',
-                    body: { customer_id: c.id, type, amount, note, wallet_id: walletEl ? walletEl.value : null }
-                });
-                state.activeCustomer = res.customer;
-                state.activeCustomerEntries = res.entries;
-                closeModal();
-                renderCustomerLedger();
-                toast('Saved');
+                try {
+                    const res = await api('add_udhaar_entry', {
+                        method: 'POST',
+                        body: { customer_id: c.id, type, amount, note, wallet_id: walletEl && walletEl.value ? walletEl.value : null }
+                    });
+                    state.activeCustomer = res.customer;
+                    state.activeCustomerEntries = res.entries;
+                    closeModal();
+                    renderCustomerLedger();
+                    toast('Saved');
+                } catch (err) {
+                    toast(err.message);
+                }
             };
         };
+
+        const waBtn = document.getElementById('btn-wa-reminder');
+        if (waBtn) {
+            waBtn.onclick = () => {
+                let digits = String(c.phone || '').replace(/\D/g, '');
+                if (digits.startsWith('0')) digits = '92' + digits.slice(1);
+                const msg = `Assalam-o-Alaikum ${c.name}, aap ka ${state.settings.shop_name || 'hamari shop'} par Udhaar balance ${rs(c.balance)} hai. Meherbani farma kar ada kar dein. Shukriya!`;
+                window.open(`https://wa.me/${digits}?text=${encodeURIComponent(msg)}`, '_blank');
+            };
+        }
 
         document.getElementById('btn-gave-udhaar').onclick = () => openEntryModal('gave');
         document.getElementById('btn-got-payment').onclick = () => openEntryModal('got');
@@ -882,16 +903,25 @@
         const walletOpts = state.wallets.map(w => `<option value="${w.id}">${esc(w.name)} (${rs(w.balance)})</option>`).join('');
 
         document.getElementById('w-in').onclick = () => {
-            openModal('Cash In / Add Balance', `
+            openModal('Cash In / Add Income', `
                 <div class="field"><label>Wallet</label><select id="wt-to" class="input">${walletOpts}</select></div>
+                <div class="field"><label>Category</label>
+                    <select id="wt-cat" class="input">
+                        <option>Sales</option>
+                        <option>Commission / Profit</option>
+                        <option>Service Fee</option>
+                        <option>Opening Balance</option>
+                        <option>Other Income</option>
+                    </select>
+                </div>
                 <div class="field"><label>Amount (Rs)</label><input id="wt-amt" type="number" class="input" min="1"></div>
-                <div class="field"><label>Note</label><input id="wt-note" class="input" placeholder="e.g. Opening cash"></div>
+                <div class="field"><label>Note</label><input id="wt-note" class="input" placeholder="e.g. Commission / Cash in"></div>
                 <button class="btn btn-primary btn-lg" id="wt-save">Save Cash In</button>
             `);
             document.getElementById('wt-save').onclick = async () => {
                 try {
-                    await api('wallet_tx', { method: 'POST', body: { type: 'in', to_wallet_id: document.getElementById('wt-to').value, amount: document.getElementById('wt-amt').value, note: document.getElementById('wt-note').value } });
-                    closeModal(); renderWallets(); toast('Balance added');
+                    await api('wallet_tx', { method: 'POST', body: { type: 'in', to_wallet_id: document.getElementById('wt-to').value, category: document.getElementById('wt-cat').value, amount: document.getElementById('wt-amt').value, note: document.getElementById('wt-note').value } });
+                    closeModal(); renderWallets(); toast('Income added');
                 } catch (err) { toast(err.message); }
             };
         };
@@ -899,14 +929,26 @@
         document.getElementById('w-out').onclick = () => {
             openModal('Cash Out / Expense', `
                 <div class="field"><label>From Wallet</label><select id="wt-from" class="input">${walletOpts}</select></div>
+                <div class="field"><label>Expense Category</label>
+                    <select id="wt-cat" class="input">
+                        <option>Stock Purchase</option>
+                        <option>Shop Rent</option>
+                        <option>Electricity / Bills</option>
+                        <option>Salary / Staff</option>
+                        <option>Food / Tea</option>
+                        <option>Transport</option>
+                        <option>Personal Expense</option>
+                        <option>Other Expense</option>
+                    </select>
+                </div>
                 <div class="field"><label>Amount (Rs)</label><input id="wt-amt" type="number" class="input" min="1"></div>
                 <div class="field"><label>Note</label><input id="wt-note" class="input" placeholder="e.g. Shop expense"></div>
-                <button class="btn btn-maroon btn-lg" id="wt-save">Save Cash Out</button>
+                <button class="btn btn-maroon btn-lg" id="wt-save">Save Expense</button>
             `);
             document.getElementById('wt-save').onclick = async () => {
                 try {
-                    await api('wallet_tx', { method: 'POST', body: { type: 'out', from_wallet_id: document.getElementById('wt-from').value, amount: document.getElementById('wt-amt').value, note: document.getElementById('wt-note').value } });
-                    closeModal(); renderWallets(); toast('Cash out recorded');
+                    await api('wallet_tx', { method: 'POST', body: { type: 'out', from_wallet_id: document.getElementById('wt-from').value, category: document.getElementById('wt-cat').value, amount: document.getElementById('wt-amt').value, note: document.getElementById('wt-note').value } });
+                    closeModal(); renderWallets(); toast('Expense recorded');
                 } catch (err) { toast(err.message); }
             };
         };
@@ -942,12 +984,53 @@
     }
 
     // ==================== REPORTS ====================
+    function buildDailySvgChart(series) {
+        const maxVal = Math.max(100, ...series.map(d => Math.max(Number(d.income) || 0, Number(d.expense) || 0)));
+        const w = 320, h = 130, padB = 22, padT = 10, barW = 12;
+        const chartH = h - padB - padT;
+        const step = w / Math.max(1, series.length);
+        const bars = series.map((d, i) => {
+            const xBase = i * step + (step - (barW * 2 + 4)) / 2;
+            const incH = Math.round(((Number(d.income) || 0) / maxVal) * chartH);
+            const expH = Math.round(((Number(d.expense) || 0) / maxVal) * chartH);
+            return `
+                <rect x="${xBase}" y="${padT + chartH - incH}" width="${barW}" height="${Math.max(2, incH)}" rx="3" fill="#134632"/>
+                <rect x="${xBase + barW + 4}" y="${padT + chartH - expH}" width="${barW}" height="${Math.max(2, expH)}" rx="3" fill="#C62828"/>
+                <text x="${xBase + barW + 2}" y="${h - 5}" text-anchor="middle" font-size="10" fill="#6B7280">${esc(d.day)}</text>
+            `;
+        }).join('');
+        return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">${bars}</svg>`;
+    }
+
     async function renderReports() {
         $view.innerHTML = `<div class="card-box" style="text-align:center;color:var(--text-muted)">Loading reports...</div>`;
         const rep = await api('reports', { query: 'range=' + state.reportRange });
         const ranges = [['today', 'Today'], ['week', '7 Days'], ['month', 'Month'], ['all', 'All Time']].map(([k, lbl]) => `
             <button class="pill-choice ${state.reportRange === k ? 'active' : ''}" data-rr="${k}">${lbl}</button>
         `).join('');
+
+        const cf = rep.cashflow || { total_income: rep.sales.paid, expenses: 0, net_cashflow: rep.sales.paid };
+        const maxExpCat = Math.max(1, ...(rep.expense_categories || []).map(x => Number(x.total) || 0));
+        const expCatHtml = (rep.expense_categories || []).length ? rep.expense_categories.map(ec => {
+            const pct = Math.round(((Number(ec.total) || 0) / maxExpCat) * 100);
+            return `
+                <div class="bar-row">
+                    <div class="bar-row-top"><span>${esc(ec.category)}</span><span class="amt-red">${rs(ec.total)}</span></div>
+                    <div class="bar-track"><div class="bar-fill red" style="width:${pct}%"></div></div>
+                </div>
+            `;
+        }).join('') : `<div style="font-size:12.5px;color:var(--text-muted)">No expenses recorded in this period.</div>`;
+
+        const maxSalesCat = Math.max(1, ...(rep.sales_categories || []).map(x => Number(x.total) || 0));
+        const salesCatHtml = (rep.sales_categories || []).length ? rep.sales_categories.map(sc => {
+            const pct = Math.round(((Number(sc.total) || 0) / maxSalesCat) * 100);
+            return `
+                <div class="bar-row">
+                    <div class="bar-row-top"><span>${esc(sc.category)}</span><span class="amt-green">${rs(sc.total)}</span></div>
+                    <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+                </div>
+            `;
+        }).join('') : `<div style="font-size:12.5px;color:var(--text-muted)">No sales in this period.</div>`;
 
         const topHtml = rep.top_items.length ? rep.top_items.map(it => `
             <div class="list-card" style="cursor:default">
@@ -956,16 +1039,57 @@
             </div>
         `).join('') : `<div class="card-box" style="color:var(--text-muted)">No sales in this period.</div>`;
 
+        const closingsHtml = (rep.closings || []).length ? rep.closings.slice(0, 6).map(cl => {
+            const v = Number(cl.variance_total) || 0;
+            const vTxt = v === 0 ? 'Balanced' : (v > 0 ? `+${rs(v)}` : rs(v));
+            return `
+                <div class="list-card" style="cursor:default">
+                    <div>
+                        <div class="list-title">${esc(cl.closing_date)} · ${cl.receipts_count} receipts</div>
+                        <div class="list-sub">Earned: ${rs(cl.earned_total)} · Variance: ${vTxt}</div>
+                    </div>
+                    <div class="list-amt ${v < 0 ? 'amt-red' : 'amt-green'}">${vTxt}</div>
+                </div>
+            `;
+        }).join('') : `<div class="card-box" style="color:var(--text-muted)">No day closings yet.</div>`;
+
         $view.innerHTML = `
             <div class="wallet-select-pills">${ranges}</div>
             <div class="stats-2">
-                <div class="stat-mini"><div class="stat-mini-label">Total Sales (${rep.sales.cnt})</div><div class="stat-mini-val amt-green">${rs(rep.sales.total)}</div></div>
-                <div class="stat-mini"><div class="stat-mini-label">Cash/Wallet Paid</div><div class="stat-mini-val">${rs(rep.sales.paid)}</div></div>
+                <div class="stat-mini"><div class="stat-mini-label">Total Income</div><div class="stat-mini-val amt-green">${rs(cf.total_income)}</div></div>
+                <div class="stat-mini"><div class="stat-mini-label">Total Expenses</div><div class="stat-mini-val amt-red">${rs(cf.expenses)}</div></div>
+                <div class="stat-mini"><div class="stat-mini-label">Net Cashflow</div><div class="stat-mini-val ${cf.net_cashflow < 0 ? 'amt-red' : 'amt-green'}">${rs(cf.net_cashflow)}</div></div>
+                <div class="stat-mini"><div class="stat-mini-label">Total Sales (${rep.sales.cnt})</div><div class="stat-mini-val">${rs(rep.sales.total)}</div></div>
                 <div class="stat-mini"><div class="stat-mini-label">Udhaar Issued</div><div class="stat-mini-val amt-red">${rs(rep.udhaar_summary.gave)}</div></div>
                 <div class="stat-mini"><div class="stat-mini-label">Udhaar Collected</div><div class="stat-mini-val amt-green">${rs(rep.udhaar_summary.got)}</div></div>
             </div>
+
+            <div class="chart-card">
+                <div class="chart-head">
+                    <span>7-Day Cashflow</span>
+                    <div class="chart-legend">
+                        <span><span class="legend-dot" style="background:#134632"></span>Income</span>
+                        <span><span class="legend-dot" style="background:#C62828"></span>Expense</span>
+                    </div>
+                </div>
+                ${buildDailySvgChart(rep.daily_chart || [])}
+            </div>
+
+            <div class="chart-card">
+                <div class="chart-head"><span>Sales by Category</span></div>
+                ${salesCatHtml}
+            </div>
+
+            <div class="chart-card">
+                <div class="chart-head"><span>Expense Breakdown</span></div>
+                ${expCatHtml}
+            </div>
+
             <div class="section-head"><span class="section-title">Top Selling Items</span></div>
             <div class="list-stack" style="margin-bottom:14px">${topHtml}</div>
+
+            <div class="section-head"><span class="section-title">Audited Day Closings</span></div>
+            <div class="list-stack" style="margin-bottom:14px">${closingsHtml}</div>
         `;
 
         $view.querySelectorAll('[data-rr]').forEach(btn => {
@@ -973,10 +1097,17 @@
         });
     }
 
-    // ==================== CLOSE THE DAY ====================
+    // ==================== CLOSE THE DAY (AUDITED RECONCILIATION) ====================
     function renderCloseDay() {
         const wRows = state.wallets.map(w => `
-            <div class="tp-row" style="padding:4px 0"><span>${esc(w.name)}</span><strong>${rs(w.balance)}</strong></div>
+            <div class="audit-row">
+                <div>
+                    <div class="audit-name">${esc(w.name)}</div>
+                    <div class="audit-exp">Expected: ${rs(w.balance)}</div>
+                </div>
+                <input type="number" class="input audit-actual-input" data-wid="${w.id}" data-exp="${w.balance}" value="${Math.round(w.balance)}" style="padding:7px 9px;text-align:right;font-weight:700">
+                <div class="audit-var amt-green" id="audit-var-${w.id}">Balanced</div>
+            </div>
         `).join('');
 
         $view.innerHTML = `
@@ -989,55 +1120,173 @@
                 </div>
             </section>
             <div class="card-box">
-                <div style="font-weight:800;margin-bottom:8px">Current Wallet Balances</div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                    <strong>Account Audit (Expected vs Actual)</strong>
+                    <span id="audit-total-var" class="amt-green" style="font-size:12.5px;font-weight:800">All Balanced</span>
+                </div>
                 ${wRows}
             </div>
             <div class="card-box">
-                <div class="field"><label>Actual Cash in Galla (Optional)</label><input id="cd-cash" type="number" class="input" placeholder="Counted cash amount"></div>
-                <div class="field" style="margin-bottom:0"><label>Closing Note (Optional)</label><input id="cd-note" class="input" placeholder="All balanced"></div>
+                <div class="field" style="margin-bottom:0"><label>Audit / Closing Note (Optional)</label><input id="cd-note" class="input" placeholder="All accounts verified"></div>
             </div>
-            <button class="btn btn-primary btn-lg" id="btn-confirm-close">Confirm &amp; Print Day Closing</button>
+            <button class="btn btn-primary btn-lg" id="btn-confirm-close">Confirm Audit &amp; Print Day Closing</button>
         `;
 
+        const updateVariance = () => {
+            let totalVar = 0;
+            $view.querySelectorAll('.audit-actual-input').forEach(inp => {
+                const wid = inp.dataset.wid;
+                const exp = Number(inp.dataset.exp) || 0;
+                const act = Number(inp.value) || 0;
+                const v = act - exp;
+                totalVar += v;
+                const varEl = document.getElementById('audit-var-' + wid);
+                if (varEl) {
+                    varEl.textContent = v === 0 ? 'Balanced' : (v > 0 ? `+${rs(v)}` : rs(v));
+                    varEl.className = 'audit-var ' + (v < 0 ? 'amt-red' : 'amt-green');
+                }
+            });
+            const totEl = document.getElementById('audit-total-var');
+            if (totEl) {
+                totEl.textContent = totalVar === 0 ? 'All Balanced' : `Variance: ${totalVar > 0 ? '+' : ''}${rs(totalVar)}`;
+                totEl.className = totalVar < 0 ? 'amt-red' : 'amt-green';
+            }
+        };
+
+        $view.querySelectorAll('.audit-actual-input').forEach(inp => {
+            inp.oninput = updateVariance;
+        });
+
         document.getElementById('btn-confirm-close').onclick = async () => {
+            const actualBalances = {};
+            $view.querySelectorAll('.audit-actual-input').forEach(inp => {
+                actualBalances[inp.dataset.wid] = inp.value;
+            });
             const res = await api('close_day', {
                 method: 'POST',
-                body: { actual_cash: document.getElementById('cd-cash').value, note: document.getElementById('cd-note').value }
+                body: { actual_balances: actualBalances, note: document.getElementById('cd-note').value }
             });
             setRoute('home', null);
-            toast('Day closed & counters reset');
+            toast('Day audited, closed & counters reset');
             const c = res.closing;
             const html = `
                 <div class="thermal-paper">
                     <div class="tp-center tp-shop">${esc(state.settings.shop_name)}</div>
-                    <div class="tp-center">DAY CLOSING REPORT</div>
+                    <div class="tp-center">AUDITED DAY CLOSING</div>
                     <div class="tp-sep-double"></div>
                     <div class="tp-row"><span>Date</span><span>${esc(c.closing_date)}</span></div>
                     <div class="tp-row"><span>Earned Today</span><span>${rs(c.earned_total)}</span></div>
                     <div class="tp-row"><span>Moved Today</span><span>${rs(c.moved_total)}</span></div>
                     <div class="tp-row"><span>Receipts</span><span>${c.receipts_count}</span></div>
                     <div class="tp-sep"></div>
-                    ${(c.wallets || []).map(w => `<div class="tp-row"><span>${esc(w.name)}</span><span>${rs(w.balance)}</span></div>`).join('')}
+                    ${(c.wallets || []).map(w => `<div class="tp-row"><span>${esc(w.name)}</span><span>${rs(w.actual ?? w.balance)}</span></div>`).join('')}
+                    <div class="tp-sep"></div>
+                    <div class="tp-row"><span>Total Variance</span><span>${Number(c.variance_total) === 0 ? 'Balanced' : rs(c.variance_total)}</span></div>
                     <div class="tp-sep-double"></div>
                 </div>
             `;
-            openPrintModal('Day Closing Report', html, () => EscPosBuilder.buildClosing(c, state.settings));
+            openPrintModal('Audited Day Closing', html, () => EscPosBuilder.buildClosing(c, state.settings));
         };
     }
 
-    // ==================== TYPE BANK RECEIPT ====================
+    // ==================== RECEIPT OCR PARSER & TYPE BANK RECEIPT ====================
+    function parsePakistaniReceiptText(rawText) {
+        const text = String(rawText || '').replace(/\r/g, '\n');
+        const lower = text.toLowerCase();
+        const out = { bank_name: '', tx_type: 'Send Money', party_name: '', account_number: '', amount: '', fee: '0', tid: '' };
+
+        const banks = [
+            ['JazzCash', /jazz\s*cash/i],
+            ['Easypaisa', /easy\s*paisa/i],
+            ['SadaPay', /sada\s*pay/i],
+            ['NayaPay', /naya\s*pay/i],
+            ['Meezan Bank', /meezan/i],
+            ['HBL', /\bhbl\b|habib\s*bank/i],
+            ['UBL', /\bubl\b|united\s*bank/i],
+            ['Bank Alfalah', /alfalah/i],
+            ['MCB', /\bmcb\b/i],
+            ['Allied Bank', /allied|\babl\b/i],
+            ['Raast', /\braast\b/i],
+        ];
+        for (const [name, rx] of banks) {
+            if (rx.test(text)) { out.bank_name = name; break; }
+        }
+        if (/received|money\s*received|credited|deposited/i.test(lower)) {
+            out.tx_type = 'Receive Money';
+        } else if (/bill\s*payment|utility|lesco|iesco|sui\s*gas/i.test(lower)) {
+            out.tx_type = 'Bill Payment';
+        } else if (/mobile\s*load|easyload|jazzload|topup/i.test(lower)) {
+            out.tx_type = 'Mobile Load';
+        }
+
+        const amtMatch = text.match(/(?:Rs\.?|PKR)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i)
+            || text.match(/Amount[:\s]+([0-9,]+(?:\.[0-9]{1,2})?)/i);
+        if (amtMatch) {
+            out.amount = String(Math.round(Number(amtMatch[1].replace(/,/g, '')) || 0) || '');
+        }
+
+        const feeMatch = text.match(/(?:Fee|Charges)[:\s]*(?:Rs\.?|PKR)?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+        if (feeMatch) {
+            out.fee = String(Math.round(Number(feeMatch[1].replace(/,/g, '')) || 0));
+        }
+
+        const tidMatch = text.match(/(?:TID|Trx\s*ID|Transaction\s*ID|Ref(?:erence)?(?:\s*No\.?|\s*#)?)[:\s#]*([A-Z0-9-]{6,22})/i);
+        if (tidMatch) out.tid = tidMatch[1].trim();
+
+        const phoneMatch = text.match(/(?:\+?92|0)3[0-9]{2}[-\s]?[0-9]{7}/);
+        const ibanMatch = text.match(/PK[0-9]{2}[A-Z]{4}[0-9]{16}/i);
+        if (phoneMatch) out.account_number = phoneMatch[0].replace(/[-\s]/g, '');
+        else if (ibanMatch) out.account_number = ibanMatch[0];
+
+        const partyMatch = text.match(/(?:To|Receiver|Beneficiary|From|Sender|Name)[:\s]+([A-Za-z][A-Za-z .]{2,32})/i);
+        if (partyMatch) out.party_name = partyMatch[1].split('\n')[0].trim();
+
+        return out;
+    }
+
+    const pendingOcrResolvers = {};
+    window.onRaseedOcrResult = function (reqId, text) {
+        if (pendingOcrResolvers[reqId]) {
+            pendingOcrResolvers[reqId](text || '');
+            delete pendingOcrResolvers[reqId];
+        }
+    };
+
+    function runOcrOnFile(file) {
+        return new Promise((resolve) => {
+            if (!window.RaseedAndroid || typeof window.RaseedAndroid.ocrImage !== 'function') {
+                return resolve('');
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+                const reqId = 'ocr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+                const timer = setTimeout(() => {
+                    delete pendingOcrResolvers[reqId];
+                    resolve('');
+                }, 8000);
+                pendingOcrResolvers[reqId] = (txt) => {
+                    clearTimeout(timer);
+                    resolve(txt);
+                };
+                window.RaseedAndroid.ocrImage(reqId, reader.result);
+            };
+            reader.onerror = () => resolve('');
+            reader.readAsDataURL(file);
+        });
+    }
+
     function renderTypeReceipt(prefill = {}) {
-        const walletOpts = `<option value="">-- Don't adjust wallet --</option>` + state.wallets.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('');
+        const walletOpts = `<option value="">-- Don't adjust wallet --</option>` + state.wallets.map(w => `<option value="${w.id}">${esc(w.name)} (${rs(w.balance)})</option>`).join('');
+        const txTypes = ['Send Money', 'Receive Money', 'Bill Payment', 'Mobile Load'];
+        const txOpts = txTypes.map(t => `<option ${prefill.tx_type === t ? 'selected' : ''}>${t}</option>`).join('');
         $view.innerHTML = `
+            <div style="display:flex;justify-content:flex-end;margin-bottom:8px">
+                <button type="button" class="btn btn-soft" id="tr-paste-sms" style="padding:7px 12px;font-size:12.5px">Paste SMS / Receipt Text to Auto-Fill</button>
+            </div>
             <div class="card-box">
                 <div class="field"><label>Bank / Wallet Name</label><input id="tr-bank" class="input" value="${esc(prefill.bank_name || 'JazzCash')}" placeholder="JazzCash / Easypaisa / Meezan"></div>
                 <div class="field"><label>Transaction Type</label>
-                    <select id="tr-type" class="input">
-                        <option>Send Money</option>
-                        <option>Receive Money</option>
-                        <option>Bill Payment</option>
-                        <option>Mobile Load</option>
-                    </select>
+                    <select id="tr-type" class="input">${txOpts}</select>
                 </div>
                 <div class="field"><label>Recipient / Sender Name</label><input id="tr-party" class="input" value="${esc(prefill.party_name || '')}" placeholder="e.g. Muhammad Ali"></div>
                 <div class="field"><label>Account / Mobile Number</label><input id="tr-acc" class="input" value="${esc(prefill.account_number || '')}" placeholder="03001234567"></div>
@@ -1050,6 +1299,22 @@
             </div>
             <button class="btn btn-primary btn-lg" id="tr-save-print">Save &amp; Print Receipt</button>
         `;
+
+        const pasteBtn = document.getElementById('tr-paste-sms');
+        if (pasteBtn) {
+            pasteBtn.onclick = () => {
+                openModal('Paste SMS / Receipt Text', `
+                    <div class="field"><label>Paste JazzCash / Easypaisa / Bank SMS</label><textarea id="sms-raw" class="input" rows="5" placeholder="e.g. Rs 5,000 sent to Muhammad Ali 03001234567 via JazzCash. TID: 0845123987"></textarea></div>
+                    <button class="btn btn-primary btn-lg" id="sms-parse-go">Auto-Fill Fields</button>
+                `);
+                document.getElementById('sms-parse-go').onclick = () => {
+                    const parsed = parsePakistaniReceiptText(document.getElementById('sms-raw').value);
+                    closeModal();
+                    renderTypeReceipt(parsed);
+                    toast('Fields auto-filled');
+                };
+            };
+        }
 
         document.getElementById('tr-save-print').onclick = async () => {
             const amount = Number(document.getElementById('tr-amt').value) || 0;
@@ -1643,17 +1908,21 @@
         if (sys2) sys2.onclick = sysHandler;
     }
 
-    document.getElementById('hidden-receipt-img-input').addEventListener('change', (e) => {
+    document.getElementById('hidden-receipt-img-input').addEventListener('change', async (e) => {
         const file = e.target.files[0];
         if (!file) return;
         const url = URL.createObjectURL(file);
+        toast('Scanning receipt...');
+        const ocrText = await runOcrOnFile(file);
+        const parsed = ocrText ? parsePakistaniReceiptText(ocrText) : { bank_name: 'JazzCash / Bank' };
         openPicturePrintModal('Receipt Picture Loaded', url, {
-            label: 'Fill Details & Print',
+            label: ocrText ? 'Auto-Fill Details & Print' : 'Fill Details & Print',
             onClick: () => {
                 closeModal();
-                renderTypeReceipt({ bank_name: 'JazzCash / Bank' });
+                renderTypeReceipt(parsed);
                 state.subview = 'type_receipt';
                 updateTopBar();
+                if (ocrText) toast('Receipt details extracted!');
             }
         });
         e.target.value = '';
@@ -2064,13 +2333,15 @@
             return;
         }
 
+        const parsed = payload.ocrText ? parsePakistaniReceiptText(payload.ocrText) : { bank_name: 'JazzCash / Bank' };
         openPicturePrintModal('Shared Receipt Picture', payload.url, {
-            label: 'Save as Bank Receipt',
+            label: payload.ocrText ? 'Auto-Fill & Save Receipt' : 'Save as Bank Receipt',
             onClick: () => {
                 closeModal();
-                renderTypeReceipt({ bank_name: 'JazzCash / Bank' });
+                renderTypeReceipt(parsed);
                 state.subview = 'type_receipt';
                 updateTopBar();
+                if (payload.ocrText) toast('Receipt details extracted!');
             }
         });
     }

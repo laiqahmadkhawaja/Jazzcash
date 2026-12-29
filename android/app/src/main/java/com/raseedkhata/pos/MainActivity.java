@@ -12,6 +12,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -54,6 +56,12 @@ import androidx.core.content.ContextCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
@@ -340,6 +348,13 @@ public class MainActivity extends AppCompatActivity {
                 payload.put("mime", mimeType);
                 payload.put("name", fileName);
                 payload.put("isPdf", mimeType.contains("pdf"));
+                if (!mimeType.contains("pdf")) {
+                    Bitmap bmp = BitmapFactory.decodeFile(outFile.getAbsolutePath());
+                    if (bmp != null) {
+                        payload.put("ocrText", runOcrOnBitmap(bmp));
+                        bmp.recycle();
+                    }
+                }
 
                 runOnUiThread(() -> {
                     if (webPageLoaded && webView != null && webView.getVisibility() == View.VISIBLE) {
@@ -363,6 +378,17 @@ public class MainActivity extends AppCompatActivity {
                 + "  window.__pendingSharedFile = null;"
                 + "}";
         webView.evaluateJavascript(js, null);
+    }
+
+    private String runOcrOnBitmap(Bitmap bmp) {
+        try {
+            InputImage image = InputImage.fromBitmap(bmp, 0);
+            Text result = Tasks.await(TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image));
+            return result != null && result.getText() != null ? result.getText() : "";
+        } catch (Exception e) {
+            appendLog("MLKit OCR error: " + e.getMessage());
+            return "";
+        }
     }
 
     private void requestRuntimePermissions() {
@@ -568,6 +594,35 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void printWebView() {
             runOnUiThread(() -> printCurrentPage());
+        }
+
+        @JavascriptInterface
+        public void ocrImage(String requestId, String base64DataUrl) {
+            new Thread(() -> {
+                String extracted = "";
+                try {
+                    String b64 = base64DataUrl;
+                    int comma = b64.indexOf(',');
+                    if (comma >= 0) b64 = b64.substring(comma + 1);
+                    byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                    Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    if (bmp != null) {
+                        extracted = runOcrOnBitmap(bmp);
+                        bmp.recycle();
+                    }
+                } catch (Exception e) {
+                    appendLog("OCR error: " + e.getMessage());
+                }
+                final String finalExtracted = extracted;
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        String js = "if (typeof window.onRaseedOcrResult === 'function') {"
+                                + "window.onRaseedOcrResult(" + JSONObject.quote(requestId) + "," + JSONObject.quote(finalExtracted) + ");"
+                                + "}";
+                        webView.evaluateJavascript(js, null);
+                    }
+                });
+            }).start();
         }
 
         @JavascriptInterface

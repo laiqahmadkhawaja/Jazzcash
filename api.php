@@ -433,7 +433,13 @@ try {
         $c->execute([$id]);
         $customer = $c->fetch();
         if (!$customer) json_out(['ok' => false, 'error' => 'Customer not found'], 404);
-        $e = $pdo->prepare("SELECT * FROM udhaar_entries WHERE customer_id = ? ORDER BY created_at DESC, id DESC");
+        $e = $pdo->prepare("
+            SELECT u.*, COALESCE(w.name, 'Credit Only') AS wallet_name
+            FROM udhaar_entries u
+            LEFT JOIN wallets w ON w.id = u.wallet_id
+            WHERE u.customer_id = ?
+            ORDER BY u.created_at DESC, u.id DESC
+        ");
         $e->execute([$id]);
         json_out(['ok' => true, 'customer' => $customer, 'entries' => $e->fetchAll()]);
     }
@@ -450,7 +456,15 @@ try {
             json_out(['ok' => false, 'error' => 'Valid customer and amount required'], 400);
         }
 
+        $cRow = $pdo->prepare("SELECT name FROM customers WHERE id = ?");
+        $cRow->execute([$cid]);
+        $custName = $cRow->fetchColumn() ?: 'Customer';
+
         $pdo->beginTransaction();
+        if ($type === 'gave' && $walletId) {
+            require_wallet_balance($pdo, $walletId, $amount);
+        }
+
         $now = date('Y-m-d H:i:s');
         $pdo->prepare("INSERT INTO udhaar_entries (customer_id, type, amount, note, wallet_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
             ->execute([$cid, $type, $amount, $note, $walletId, $now]);
@@ -458,15 +472,25 @@ try {
         $delta = $type === 'gave' ? $amount : -$amount;
         $pdo->prepare("UPDATE customers SET balance = balance + ? WHERE id = ?")->execute([$delta, $cid]);
 
-        if ($type === 'got' && $walletId) {
+        if ($type === 'gave' && $walletId) {
+            $pdo->prepare("UPDATE wallets SET balance = balance - ? WHERE id = ?")->execute([$amount, $walletId]);
+            $pdo->prepare("INSERT INTO wallet_transactions (from_wallet_id, type, category, amount, note, created_at) VALUES (?, 'out', 'Udhaar Given', ?, ?, ?)")
+                ->execute([$walletId, $amount, "Udhaar to {$custName}" . ($note ? ": $note" : ''), $now]);
+        } elseif ($type === 'got' && $walletId) {
             $pdo->prepare("UPDATE wallets SET balance = balance + ? WHERE id = ?")->execute([$amount, $walletId]);
-            $pdo->prepare("INSERT INTO wallet_transactions (to_wallet_id, type, amount, note, created_at) VALUES (?, 'in', ?, ?, ?)")
-                ->execute([$walletId, $amount, 'Udhaar received' . ($note ? ": $note" : ''), $now]);
+            $pdo->prepare("INSERT INTO wallet_transactions (to_wallet_id, type, category, amount, note, created_at) VALUES (?, 'in', 'Udhaar Received', ?, ?, ?)")
+                ->execute([$walletId, $amount, "Udhaar from {$custName}" . ($note ? ": $note" : ''), $now]);
         }
         $pdo->commit();
 
         $data = get_bootstrap_data($pdo);
-        $e = $pdo->prepare("SELECT * FROM udhaar_entries WHERE customer_id = ? ORDER BY created_at DESC, id DESC");
+        $e = $pdo->prepare("
+            SELECT u.*, COALESCE(w.name, 'Credit Only') AS wallet_name
+            FROM udhaar_entries u
+            LEFT JOIN wallets w ON w.id = u.wallet_id
+            WHERE u.customer_id = ?
+            ORDER BY u.created_at DESC, u.id DESC
+        ");
         $e->execute([$cid]);
         $c = $pdo->prepare("SELECT * FROM customers WHERE id = ?");
         $c->execute([$cid]);
@@ -482,6 +506,7 @@ try {
         $fromId = !empty($in['from_wallet_id']) ? (int)$in['from_wallet_id'] : null;
         $toId = !empty($in['to_wallet_id']) ? (int)$in['to_wallet_id'] : null;
         $note = trim((string)($in['note'] ?? ''));
+        $category = trim((string)($in['category'] ?? 'General')) ?: 'General';
 
         if ($amount <= 0) json_out(['ok' => false, 'error' => 'Amount must be greater than 0'], 400);
 
@@ -501,8 +526,8 @@ try {
             json_out(['ok' => false, 'error' => 'Invalid wallet selection'], 400);
         }
 
-        $pdo->prepare("INSERT INTO wallet_transactions (from_wallet_id, to_wallet_id, type, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-            ->execute([$fromId, $toId, $type, $amount, $note, $now]);
+        $pdo->prepare("INSERT INTO wallet_transactions (from_wallet_id, to_wallet_id, type, category, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            ->execute([$fromId, $toId, $type, $category, $amount, $note, $now]);
         $pdo->commit();
         json_out(get_bootstrap_data($pdo));
     }
@@ -677,6 +702,65 @@ try {
         $stmtU->execute([$since]);
         $udhaarSummary = $stmtU->fetch();
 
+        $stmtIn = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM wallet_transactions WHERE type = 'in' AND created_at >= ?");
+        $stmtIn->execute([$since]);
+        $incomeOther = (float)$stmtIn->fetchColumn();
+
+        $stmtOut = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM wallet_transactions WHERE type = 'out' AND created_at >= ?");
+        $stmtOut->execute([$since]);
+        $expenses = (float)$stmtOut->fetchColumn();
+
+        $incomeSales = (float)$sales['paid'];
+        $totalIncome = $incomeSales + $incomeOther;
+        $cashflow = [
+            'income_sales' => $incomeSales,
+            'income_other' => $incomeOther,
+            'total_income' => $totalIncome,
+            'expenses' => $expenses,
+            'net_cashflow' => $totalIncome - $expenses,
+        ];
+
+        $stmtExpCat = $pdo->prepare("
+            SELECT COALESCE(NULLIF(category, ''), 'General') AS category, SUM(amount) AS total
+            FROM wallet_transactions
+            WHERE type = 'out' AND created_at >= ?
+            GROUP BY category
+            ORDER BY total DESC
+            LIMIT 8
+        ");
+        $stmtExpCat->execute([$since]);
+        $expenseCategories = $stmtExpCat->fetchAll();
+
+        $stmtSalesCat = $pdo->prepare("
+            SELECT COALESCE(p.category, 'General') AS category, SUM(bi.line_total) AS total
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            LEFT JOIN preset_items p ON LOWER(p.name) = LOWER(bi.item_name)
+            WHERE b.created_at >= ?
+            GROUP BY category
+            ORDER BY total DESC
+            LIMIT 8
+        ");
+        $stmtSalesCat->execute([$since]);
+        $salesCategories = $stmtSalesCat->fetchAll();
+
+        $dailyChart = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $d = date('Y-m-d', strtotime("-{$i} days"));
+            $sB = $pdo->prepare("SELECT COALESCE(SUM(paid_amount), 0) FROM bills WHERE substr(created_at, 1, 10) = ?");
+            $sB->execute([$d]);
+            $sI = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM wallet_transactions WHERE type = 'in' AND substr(created_at, 1, 10) = ?");
+            $sI->execute([$d]);
+            $sO = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM wallet_transactions WHERE type = 'out' AND substr(created_at, 1, 10) = ?");
+            $sO->execute([$d]);
+            $dailyChart[] = [
+                'day' => date('D', strtotime($d)),
+                'date' => $d,
+                'income' => (float)$sB->fetchColumn() + (float)$sI->fetchColumn(),
+                'expense' => (float)$sO->fetchColumn(),
+            ];
+        }
+
         $closings = $pdo->query("SELECT * FROM daily_closings ORDER BY closed_at DESC LIMIT 15")->fetchAll();
 
         json_out([
@@ -685,6 +769,10 @@ try {
             'sales' => $sales,
             'top_items' => $topItems,
             'udhaar_summary' => $udhaarSummary,
+            'cashflow' => $cashflow,
+            'expense_categories' => $expenseCategories,
+            'sales_categories' => $salesCategories,
+            'daily_chart' => $dailyChart,
             'closings' => $closings,
         ]);
     }
@@ -692,21 +780,50 @@ try {
     if ($action === 'close_day') {
         $in = json_input();
         $boot = get_bootstrap_data($pdo);
-        $actualCash = isset($in['actual_cash']) && $in['actual_cash'] !== '' ? (float)$in['actual_cash'] : null;
+        $actualMap = is_array($in['actual_balances'] ?? null) ? $in['actual_balances'] : [];
         $note = trim((string)($in['note'] ?? ''));
         $now = date('Y-m-d H:i:s');
         $today = date('Y-m-d');
 
+        $auditWallets = [];
+        $varianceTotal = 0.0;
+        $actualCash = null;
+        foreach ($boot['wallets'] as $w) {
+            $wid = (string)$w['id'];
+            $expected = (float)$w['balance'];
+            $actual = array_key_exists($wid, $actualMap) && $actualMap[$wid] !== ''
+                ? (float)$actualMap[$wid]
+                : $expected;
+            $variance = $actual - $expected;
+            $varianceTotal += $variance;
+            if ($w['type'] === 'cash' && $actualCash === null) {
+                $actualCash = $actual;
+            }
+            $auditWallets[] = [
+                'id' => (int)$w['id'],
+                'name' => $w['name'],
+                'type' => $w['type'],
+                'balance' => $expected,
+                'expected' => $expected,
+                'actual' => $actual,
+                'variance' => $variance,
+            ];
+        }
+        if ($actualCash === null && isset($in['actual_cash']) && $in['actual_cash'] !== '') {
+            $actualCash = (float)$in['actual_cash'];
+        }
+
         $pdo->beginTransaction();
-        $pdo->prepare("INSERT INTO daily_closings (closing_date, earned_total, moved_total, receipts_count, actual_cash, note, balances_json, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        $pdo->prepare("INSERT INTO daily_closings (closing_date, earned_total, moved_total, receipts_count, actual_cash, variance_total, note, balances_json, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
             ->execute([
                 $today,
                 $boot['stats']['earned_today'],
                 $boot['stats']['moved_today'],
                 $boot['stats']['receipts_today'],
                 $actualCash,
+                $varianceTotal,
                 $note,
-                json_encode($boot['wallets'], JSON_UNESCAPED_UNICODE),
+                json_encode($auditWallets, JSON_UNESCAPED_UNICODE),
                 $now,
             ]);
         $closingId = (int)$pdo->lastInsertId();
@@ -721,7 +838,9 @@ try {
             'moved_total' => $boot['stats']['moved_today'],
             'receipts_count' => $boot['stats']['receipts_today'],
             'actual_cash' => $actualCash,
-            'wallets' => $boot['wallets'],
+            'variance_total' => $varianceTotal,
+            'note' => $note,
+            'wallets' => $auditWallets,
             'closed_at' => $now,
         ];
         json_out($data);
