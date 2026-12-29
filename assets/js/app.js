@@ -588,7 +588,7 @@
             }
         };
 
-        $view.querySelectorAll('.pill-choice').forEach(pill => {
+        $view.querySelectorAll('.wallet-select-pills .pill-choice[data-wid]').forEach(pill => {
             pill.onclick = () => {
                 state.selectedWalletId = Number(pill.dataset.wid);
                 renderQuickBill();
@@ -1740,14 +1740,14 @@
                 </div>
                 <div style="display:flex;flex-wrap:wrap;gap:6px">${catChips}</div>
             </div>
-            <div class="search-add-row">
+            <div class="qb-filter-bar" style="margin-bottom:12px">
                 <div class="search-wrap">
                     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2">
                         <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
                     </svg>
                     <input type="text" id="pm-search" class="input" placeholder="Search products..." value="${esc(search)}">
                 </div>
-                <button class="btn btn-primary" id="pm-add-prod" style="padding:0">+ Product</button>
+                <button class="btn btn-primary" id="pm-add-prod" style="padding:0 14px;white-space:nowrap;flex-shrink:0">+ Product</button>
             </div>
             <div class="list-stack">${rows}</div>
         `;

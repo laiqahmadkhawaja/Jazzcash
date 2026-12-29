@@ -1061,13 +1061,20 @@ html, body {
 .qb-filter-bar .search-wrap { flex: 1; }
 .cat-pills {
     display: flex;
-    gap: 6px;
+    align-items: center;
+    gap: 8px;
     overflow-x: auto;
     padding-bottom: 6px;
     margin-bottom: 10px;
     scrollbar-width: none;
 }
 .cat-pills::-webkit-scrollbar { display: none; }
+.cat-pills .pill-choice {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 7px 14px;
+    line-height: 1.2;
+}
 .preset-cat-tag {
     font-size: 10px;
     color: var(--text-muted);
