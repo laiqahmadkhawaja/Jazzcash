@@ -135,7 +135,19 @@ public class MainActivity extends AppCompatActivity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return false;
+                Uri uri = request != null ? request.getUrl() : null;
+                if (uri == null) return false;
+                String url = uri.toString();
+                if (url.startsWith(BASE_URL)) {
+                    return false;
+                }
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                    startActivity(intent);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Cannot open link: " + uri.getScheme(), Toast.LENGTH_SHORT).show();
+                }
+                return true;
             }
 
             @Override
