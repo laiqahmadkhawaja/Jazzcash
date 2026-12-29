@@ -889,8 +889,10 @@
                 <button class="btn btn-primary btn-lg" id="wt-save">Save Cash In</button>
             `);
             document.getElementById('wt-save').onclick = async () => {
-                await api('wallet_tx', { method: 'POST', body: { type: 'in', to_wallet_id: document.getElementById('wt-to').value, amount: document.getElementById('wt-amt').value, note: document.getElementById('wt-note').value } });
-                closeModal(); renderWallets(); toast('Balance added');
+                try {
+                    await api('wallet_tx', { method: 'POST', body: { type: 'in', to_wallet_id: document.getElementById('wt-to').value, amount: document.getElementById('wt-amt').value, note: document.getElementById('wt-note').value } });
+                    closeModal(); renderWallets(); toast('Balance added');
+                } catch (err) { toast(err.message); }
             };
         };
 
@@ -902,8 +904,10 @@
                 <button class="btn btn-maroon btn-lg" id="wt-save">Save Cash Out</button>
             `);
             document.getElementById('wt-save').onclick = async () => {
-                await api('wallet_tx', { method: 'POST', body: { type: 'out', from_wallet_id: document.getElementById('wt-from').value, amount: document.getElementById('wt-amt').value, note: document.getElementById('wt-note').value } });
-                closeModal(); renderWallets(); toast('Cash out recorded');
+                try {
+                    await api('wallet_tx', { method: 'POST', body: { type: 'out', from_wallet_id: document.getElementById('wt-from').value, amount: document.getElementById('wt-amt').value, note: document.getElementById('wt-note').value } });
+                    closeModal(); renderWallets(); toast('Cash out recorded');
+                } catch (err) { toast(err.message); }
             };
         };
 
@@ -916,8 +920,10 @@
                 <button class="btn btn-primary btn-lg" id="wt-save">Confirm Transfer</button>
             `);
             document.getElementById('wt-save').onclick = async () => {
-                await api('wallet_tx', { method: 'POST', body: { type: 'transfer', from_wallet_id: document.getElementById('wt-from').value, to_wallet_id: document.getElementById('wt-to').value, amount: document.getElementById('wt-amt').value, note: document.getElementById('wt-note').value } });
-                closeModal(); renderWallets(); toast('Transfer recorded');
+                try {
+                    await api('wallet_tx', { method: 'POST', body: { type: 'transfer', from_wallet_id: document.getElementById('wt-from').value, to_wallet_id: document.getElementById('wt-to').value, amount: document.getElementById('wt-amt').value, note: document.getElementById('wt-note').value } });
+                    closeModal(); renderWallets(); toast('Transfer recorded');
+                } catch (err) { toast(err.message); }
             };
         };
 
@@ -1048,21 +1054,25 @@
         document.getElementById('tr-save-print').onclick = async () => {
             const amount = Number(document.getElementById('tr-amt').value) || 0;
             if (amount <= 0) return toast('Enter valid amount');
-            const res = await api('save_bank_receipt', {
-                method: 'POST',
-                body: {
-                    bank_name: document.getElementById('tr-bank').value,
-                    tx_type: document.getElementById('tr-type').value,
-                    party_name: document.getElementById('tr-party').value,
-                    account_number: document.getElementById('tr-acc').value,
-                    amount,
-                    fee: document.getElementById('tr-fee').value,
-                    tid: document.getElementById('tr-tid').value,
-                    wallet_id: document.getElementById('tr-wallet').value || null,
-                }
-            });
-            setRoute('home', null);
-            showBankReceiptPrintModal(res.bank_receipt);
+            try {
+                const res = await api('save_bank_receipt', {
+                    method: 'POST',
+                    body: {
+                        bank_name: document.getElementById('tr-bank').value,
+                        tx_type: document.getElementById('tr-type').value,
+                        party_name: document.getElementById('tr-party').value,
+                        account_number: document.getElementById('tr-acc').value,
+                        amount,
+                        fee: document.getElementById('tr-fee').value,
+                        tid: document.getElementById('tr-tid').value,
+                        wallet_id: document.getElementById('tr-wallet').value || null,
+                    }
+                });
+                setRoute('home', null);
+                showBankReceiptPrintModal(res.bank_receipt);
+            } catch (err) {
+                toast(err.message);
+            }
         };
     }
 

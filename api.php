@@ -22,6 +22,31 @@ function json_out(array $data, int $code = 200): void
     exit;
 }
 
+function require_wallet_balance(PDO $pdo, int $walletId, float $amount): void
+{
+    $stmt = $pdo->prepare("SELECT name, balance FROM wallets WHERE id = ?");
+    $stmt->execute([$walletId]);
+    $w = $stmt->fetch();
+    if (!$w) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        json_out(['ok' => false, 'error' => 'Selected account/wallet not found'], 404);
+    }
+    $bal = (float)$w['balance'];
+    if ($bal < $amount) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        $avail = 'Rs ' . number_format(round($bal));
+        $req = 'Rs ' . number_format(round($amount));
+        json_out([
+            'ok' => false,
+            'error' => "Insufficient balance in {$w['name']} (Available: {$avail}, Required: {$req})",
+        ], 400);
+    }
+}
+
 function json_input(): array
 {
     $raw = file_get_contents('php://input');
@@ -465,8 +490,10 @@ try {
         if ($type === 'in' && $toId) {
             $pdo->prepare("UPDATE wallets SET balance = balance + ? WHERE id = ?")->execute([$amount, $toId]);
         } elseif ($type === 'out' && $fromId) {
+            require_wallet_balance($pdo, $fromId, $amount);
             $pdo->prepare("UPDATE wallets SET balance = balance - ? WHERE id = ?")->execute([$amount, $fromId]);
         } elseif ($type === 'transfer' && $fromId && $toId && $fromId !== $toId) {
+            require_wallet_balance($pdo, $fromId, $amount);
             $pdo->prepare("UPDATE wallets SET balance = balance - ? WHERE id = ?")->execute([$amount, $fromId]);
             $pdo->prepare("UPDATE wallets SET balance = balance + ? WHERE id = ?")->execute([$amount, $toId]);
         } else {
@@ -486,7 +513,7 @@ try {
         $type = trim((string)($in['type'] ?? 'bank'));
         $accountNumber = trim((string)($in['account_number'] ?? ''));
         $color = trim((string)($in['color_hex'] ?? '#2563EB'));
-        $balance = (float)($in['balance'] ?? 0);
+        $balance = max(0, (float)($in['balance'] ?? 0));
         if ($name === '') json_out(['ok' => false, 'error' => 'Account / Wallet name required'], 400);
         $maxSort = (int)$pdo->query("SELECT COALESCE(MAX(sort_order), 0) FROM wallets")->fetchColumn();
         $pdo->prepare("INSERT INTO wallets (name, type, account_number, color_hex, balance, sort_order) VALUES (?, ?, ?, ?, ?, ?)")
@@ -557,13 +584,18 @@ try {
         if ($amount <= 0) json_out(['ok' => false, 'error' => 'Amount is required'], 400);
 
         $pdo->beginTransaction();
+        $isIncoming = stripos($txType, 'receive') !== false || stripos($txType, 'in') !== false;
+        if ($walletId && !$isIncoming) {
+            require_wallet_balance($pdo, $walletId, $amount);
+        }
+
         $now = date('Y-m-d H:i:s');
         $pdo->prepare("INSERT INTO bank_receipts (source_type, bank_name, tx_type, party_name, account_number, amount, fee, tid, wallet_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             ->execute([$source, $bankName, $txType, $party, $account, $amount, $fee, $tid, $walletId, $now]);
         $rid = (int)$pdo->lastInsertId();
 
         if ($walletId) {
-            if (stripos($txType, 'receive') !== false || stripos($txType, 'in') !== false) {
+            if ($isIncoming) {
                 $pdo->prepare("UPDATE wallets SET balance = balance + ? WHERE id = ?")->execute([$amount, $walletId]);
             } else {
                 $pdo->prepare("UPDATE wallets SET balance = balance - ? WHERE id = ?")->execute([$amount, $walletId]);
