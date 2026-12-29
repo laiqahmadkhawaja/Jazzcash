@@ -149,15 +149,35 @@ jobs:
           cp version.json android/app/src/main/assets/www/ota_version.json
           (cd android/app/src/main/assets/www && zip -r "${GITHUB_WORKSPACE}/www-update.zip" .)
 
-      - name: Build Debug APK
+      - name: Cache Persistent Release Keystore
+        id: cache-keystore
+        uses: actions/cache@v4
+        with:
+          path: android/app/release.keystore
+          key: raseed-release-keystore-v1
+
+      - name: Ensure Consistent Release Keystore
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/release.keystore
+          elif [ ! -f android/app/release.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore android/app/release.keystore \
+              -alias raseed_release \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "RaseedKhata2026!" -keypass "RaseedKhata2026!" \
+              -dname "CN=Raseed Khata, OU=POS, O=RMG, L=Lahore, ST=Punjab, C=PK"
+          fi
+
+      - name: Build Release APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleRelease --no-daemon
 
       - name: Upload Raseed Khata APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: RaseedKhata-Offline-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
 
       - name: Publish Rolling OTA Release (latest)
@@ -168,6 +188,6 @@ jobs:
           prerelease: true
           make_latest: true
           files: |
-            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/release/app-release.apk
             www-update.zip
             version.json

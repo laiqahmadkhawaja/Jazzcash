@@ -93,7 +93,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String BASE_URL = "http://127.0.0.1:" + PORT + "/";
     private static final String OTA_VERSION_URL = "https://github.com/laiqahmadkhawaja/Jazzcash/releases/download/latest/version.json";
     private static final String OTA_ZIP_URL = "https://github.com/laiqahmadkhawaja/Jazzcash/releases/download/latest/www-update.zip";
-    private static final String OTA_APK_URL = "https://github.com/laiqahmadkhawaja/Jazzcash/releases/download/latest/app-debug.apk";
+    private static final String OTA_APK_URL = "https://github.com/laiqahmadkhawaja/Jazzcash/releases/download/latest/app-release.apk";
 
     private WebView webView;
     private LinearLayout loadingLayout;
@@ -105,6 +105,7 @@ public class MainActivity extends AppCompatActivity {
     private final StringBuilder phpLog = new StringBuilder();
     private volatile boolean webPageLoaded = false;
     private JSONObject pendingSharedFile = null;
+    private File pendingApkInstall = null;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -589,21 +590,31 @@ public class MainActivity extends AppCompatActivity {
                 }
                 apkConn.disconnect();
 
-                runOnUiThread(() -> {
-                    try {
-                        Uri apkUri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".fileprovider", apkFile);
-                        Intent installIntent = new Intent(Intent.ACTION_VIEW);
-                        installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                        installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(installIntent);
-                    } catch (Exception e) {
-                        appendLog("APK install prompt error: " + e.getMessage());
-                    }
-                });
+                runOnUiThread(() -> launchApkInstaller(apkFile));
             } catch (Exception e) {
                 appendLog("APK update download failed: " + e.getMessage());
             }
         }).start();
+    }
+
+    private void launchApkInstaller(File apkFile) {
+        try {
+            if (apkFile == null || !apkFile.exists()) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                pendingApkInstall = apkFile;
+                Toast.makeText(this, "Allow 'Install unknown apps' for Raseed Khata to finish update", Toast.LENGTH_LONG).show();
+                Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                startActivity(permIntent);
+                return;
+            }
+            Uri apkUri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".fileprovider", apkFile);
+            Intent installIntent = new Intent(Intent.ACTION_VIEW);
+            installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(installIntent);
+        } catch (Exception e) {
+            appendLog("APK install prompt error: " + e.getMessage());
+        }
     }
 
     public class AndroidBridge {
@@ -1033,6 +1044,11 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (pendingApkInstall != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls())) {
+            File toInstall = pendingApkInstall;
+            pendingApkInstall = null;
+            launchApkInstaller(toInstall);
+        }
         SharedPreferences prefs = getSharedPreferences("raseed_khata_prefs", MODE_PRIVATE);
         if (prefs.getBoolean("needs_ext_restore_check", false) && hasExternalBackupPermission()) {
             prefs.edit().putBoolean("needs_ext_restore_check", false).apply();
